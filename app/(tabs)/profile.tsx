@@ -1,280 +1,944 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MasonryBoard } from '@/src/components/board/MasonryBoard';
-import { YouMightLove } from '@/src/components/board/YouMightLove';
-import { Chip, SoftSwitch } from '@/src/components/ui/primitives';
-import { PHOTO_CREDITS, getGoal } from '@/src/data/goals';
+import { Toast } from '@/src/components/ui/primitives';
+import { GOALS, PHOTO_CREDITS, getGoal } from '@/src/data/goals';
 import { Images } from '@/src/data/images';
 import { useApp } from '@/src/state/AppContext';
 import { colors, fonts } from '@/src/theme/colors';
+import type { GoalId, Region } from '@/src/types';
+
+type IconName = React.ComponentProps<typeof Ionicons>['name'];
+
+const NUDGE_TIMES = ['08:00', '13:00', '21:00'];
+const LANGUAGES = ['English', 'Spanish'];
+const REGIONS: { id: Region; label: string }[] = [
+  { id: 'US', label: 'US' },
+  { id: 'AR', label: 'Argentina' },
+];
+
+function nextIn<T>(list: T[], current: T): T {
+  return list[(list.indexOf(current) + 1) % list.length];
+}
 
 export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const app = useApp();
+  const [boardOpen, setBoardOpen] = useState(false);
+  const [open, setOpen] = useState<'privacy' | 'about' | null>(null);
 
-  const planLabel =
-    app.subscription.kind === 'none'
-      ? 'Free board only'
-      : app.subscription.plan === 'annual'
-        ? app.region === 'AR'
-          ? 'Annual $29.99'
-          : 'Annual $59.99'
-        : app.subscription.plan === 'winback'
-          ? app.region === 'AR'
-            ? 'Win-back $19.99'
-            : 'Win-back $39.99'
-          : app.region === 'AR'
-            ? 'Monthly $5.99'
-            : 'Monthly $12.99';
+  const futureYou = app.futureYouReady && app.futureYouOn;
+  const goalIds = app.goalIds;
+  const stepsDone = app.planItems.filter((p) => p.done).length;
+  const suggestions = GOALS.filter((g) => !goalIds.includes(g.id));
 
-  const statusLabel =
-    app.subscription.kind === 'none'
-      ? 'Not subscribed'
-      : app.subscription.kind === 'trial'
-        ? `Free trial, ends ${app.subscription.endsAt}`
-        : `Active, renews ${app.subscription.renewsAt}`;
+  // Subscription copy always comes from the subscriptions service for the current region.
+  const sub = app.subscription;
+  const offers = app.services.subscriptions.getOffers(app.region);
+  const offer =
+    sub.kind === 'none'
+      ? null
+      : sub.plan === 'winback'
+        ? app.services.subscriptions.getWinbackOffer(app.region)
+        : offers.find((o) => o.id === sub.plan) ?? offers[0];
+  const annual = offers[0];
+
+  const status =
+    sub.kind === 'trial'
+      ? { pill: 'FREE TRIAL', tone: styles.pillWarm, text: styles.pillWarmText }
+      : sub.kind === 'active'
+        ? { pill: 'ACTIVE', tone: styles.pillGreen, text: styles.pillGreenText }
+        : { pill: 'FREE', tone: styles.pillGhost, text: styles.pillGhostText };
+
+  const planLine = offer ? `${offer.title} · ${offer.priceLabel}` : 'Free board only';
+  const renewal =
+    sub.kind === 'trial'
+      ? `Free trial ends ${sub.endsAt}. Then ${offer?.priceLabel} unless you cancel. We remind you ${app.remDays} days before.`
+      : sub.kind === 'active'
+        ? `Renews ${sub.renewsAt} at ${offer?.priceLabel}. Cancel any time.`
+        : 'Your board, drops and suggestions stay free. Plus unlocks your plan and the endless scroll.';
+
+  const metaBits = [
+    app.city && app.city !== 'Other' ? app.city : null,
+    `${goalIds.length} ${goalIds.length === 1 ? 'goal' : 'goals'} for 2027`,
+  ].filter(Boolean);
+
+  const restore = async () => {
+    await app.services.subscriptions.restore();
+    app.showToast('Restore purchases (simulated): you are up to date');
+  };
+
+  const addGoal = (id: GoalId) => {
+    app.addGoal(id);
+    app.showToast(`${getGoal(id).title} added`);
+  };
 
   return (
-    <ScrollView
-      style={[styles.screen, { paddingTop: insets.top + 8 }]}
-      contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}
-    >
-      <View style={styles.header}>
-        <View style={styles.avatar}>
-          {app.futureYouReady ? (
-            <Image
-              source={Images.selfie}
-              style={{ width: 64, height: 64 }}
-              contentFit="cover"
-            />
+    <View style={styles.screen}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 20, paddingBottom: 36 },
+        ]}
+      >
+        <View style={styles.column}>
+          {/* Header */}
+          <View style={styles.header}>
+            <View style={[styles.avatarRing, app.futureYouReady && styles.avatarRingOn]}>
+              <View style={styles.avatar}>
+                {app.futureYouReady ? (
+                  <Image
+                    source={Images.selfie}
+                    style={styles.avatarImg}
+                    contentFit="cover"
+                    accessibilityLabel="Your selfie"
+                  />
+                ) : (
+                  <Text style={styles.avatarLetter}>
+                    {(app.name || 'You').slice(0, 1).toUpperCase()}
+                  </Text>
+                )}
+              </View>
+            </View>
+            <View style={styles.headerCopy}>
+              <Text accessibilityRole="header" style={styles.name} numberOfLines={1}>
+                {app.name || 'You'}
+              </Text>
+              <Text style={styles.meta} numberOfLines={1}>
+                {metaBits.join(' · ')}
+              </Text>
+              <View style={styles.headerPills}>
+                <View style={styles.plusPill}>
+                  <Ionicons name="sparkles" size={11} color={colors.white} />
+                  <Text style={styles.plusPillText}>
+                    {sub.kind === 'none'
+                      ? 'Free'
+                      : sub.kind === 'trial'
+                        ? 'Plus trial'
+                        : 'Plus'}
+                  </Text>
+                </View>
+                {app.futureYouReady ? (
+                  <View style={styles.softPill}>
+                    <Text style={styles.softPillText}>Future you on board</Text>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+          </View>
+
+          {/* Stats */}
+          <View style={styles.stats}>
+            <Stat value={goalIds.length} label="goals" />
+            <Stat value={stepsDone} label={stepsDone === 1 ? 'step done' : 'steps done'} />
+            <Stat value={app.saved.length} label="saved" />
+          </View>
+
+          {/* Board preview */}
+          <View style={styles.sectionRow}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>
+              My 2027 board
+            </Text>
+            {goalIds.length ? (
+              <Pressable
+                onPress={() => setBoardOpen((v) => !v)}
+                accessibilityRole="button"
+                accessibilityLabel={boardOpen ? 'Show board preview' : 'See the full board'}
+                hitSlop={8}
+              >
+                <Text style={styles.sectionLink}>{boardOpen ? 'Show less' : 'See all'}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {!goalIds.length ? (
+            <View style={styles.boardEmpty}>
+              <Ionicons name="images-outline" size={22} color="#8a857b" />
+              <Text style={styles.boardEmptyText}>
+                Your board is empty. Add a dream below and it lands here.
+              </Text>
+            </View>
+          ) : boardOpen ? (
+            <View style={{ marginTop: -16 }}>
+              <MasonryBoard goalIds={goalIds} showFutureYou={futureYou} />
+            </View>
           ) : (
-            <Text style={styles.avatarLetter}>{(app.name || 'E').slice(0, 1)}</Text>
+            <BoardPreview
+              goalIds={goalIds}
+              futureYou={futureYou}
+              onOpen={() => setBoardOpen(true)}
+            />
           )}
+
+          {goalIds.length ? (
+            <View style={styles.chips}>
+              {goalIds.map((id) => (
+                <View key={id} style={styles.goalChip}>
+                  <View style={styles.goalDot} />
+                  <Text style={styles.goalChipText}>{getGoal(id).title}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {/* You might love */}
+          {suggestions.length ? (
+            <>
+              <View style={styles.sectionRow}>
+                <Text accessibilityRole="header" style={styles.sectionTitleSm}>
+                  You might love
+                </Text>
+                <Text style={styles.sectionMeta}>Tap to add</Text>
+              </View>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.loveScroll}
+                contentContainerStyle={styles.loveRow}
+              >
+                {suggestions.map((g) => (
+                  <Pressable
+                    key={g.id}
+                    onPress={() => addGoal(g.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Add ${g.title} to your board`}
+                    style={({ pressed }) => [styles.loveTile, pressed && { opacity: 0.85 }]}
+                  >
+                    <Image source={g.img} style={styles.loveImg} contentFit="cover" />
+                    <View style={styles.lovePlus}>
+                      <Ionicons name="add" size={18} color={colors.ink} />
+                    </View>
+                    <Text style={styles.loveTitle} numberOfLines={2}>
+                      {g.title}
+                    </Text>
+                    <Text style={styles.loveArea} numberOfLines={1}>
+                      {g.area}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </>
+          ) : null}
+
+          {/* Subscription */}
+          <View style={styles.subCard}>
+            <View style={styles.subTop}>
+              <Text style={styles.subBrand}>ScrollOnward Plus</Text>
+              <View style={[styles.pill, status.tone]}>
+                <Text style={[styles.pillText, status.text]}>{status.pill}</Text>
+              </View>
+            </View>
+            <Text style={styles.subPlan}>{planLine}</Text>
+            <Text style={styles.subRenewal}>{renewal}</Text>
+
+            {sub.kind === 'none' ? (
+              <Pressable
+                onPress={() => {
+                  app.setPhase('paywall');
+                  router.replace('/');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`See plans. ${annual.cta}`}
+                style={({ pressed }) => [styles.subCta, pressed && { opacity: 0.88 }]}
+              >
+                <Text style={styles.subCtaText}>{annual.cta}</Text>
+              </Pressable>
+            ) : null}
+
+            <View style={styles.subRows}>
+              {sub.kind !== 'none' ? (
+                <>
+                  <Pressable
+                    onPress={() =>
+                      app.showToast('Manage subscription opens the App Store in the real app')
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel="Manage subscription"
+                    style={({ pressed }) => [styles.subRow, pressed && { opacity: 0.7 }]}
+                  >
+                    <Ionicons name="card-outline" size={18} color={colors.white} />
+                    <Text style={styles.subRowText}>Manage subscription</Text>
+                    <Ionicons name="chevron-forward" size={16} color="#b5b0a6" />
+                  </Pressable>
+                  <View style={styles.subDivider} />
+                </>
+              ) : null}
+              <Pressable
+                onPress={restore}
+                accessibilityRole="button"
+                accessibilityLabel="Restore purchases"
+                style={({ pressed }) => [styles.subRow, pressed && { opacity: 0.7 }]}
+              >
+                <Ionicons name="refresh" size={18} color={colors.white} />
+                <Text style={styles.subRowText}>Restore purchases</Text>
+                <Ionicons name="chevron-forward" size={16} color="#b5b0a6" />
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Future you */}
+          <Text style={styles.groupLabel}>FUTURE YOU</Text>
+          <View style={styles.group}>
+            <View style={styles.row}>
+              <RowIcon name="sparkles-outline" />
+              <View style={styles.rowCopy}>
+                <Text style={styles.rowLabel}>Show future me tiles</Text>
+                <Text style={styles.rowHint}>
+                  {app.futureYouReady
+                    ? 'Stored privately (demo). Never used for training.'
+                    : 'No face data stored.'}
+                </Text>
+              </View>
+              <InkSwitch
+                value={app.futureYouOn}
+                onValueChange={app.setFutureYouOn}
+                label="Show future me tiles"
+              />
+            </View>
+            {app.futureYouReady ? (
+              <View style={styles.fyRow}>
+                {[Images.fy_tango, Images.fy_paris, Images.fy_run, Images.fy_mountains].map(
+                  (src, i) => (
+                    <Image key={i} source={src} style={styles.fyImg} contentFit="cover" />
+                  ),
+                )}
+              </View>
+            ) : null}
+            <Divider />
+            {app.futureYouReady ? (
+              <SettingRow
+                icon="trash-outline"
+                label="Delete my face data"
+                danger
+                onPress={() => {
+                  app.setFutureYouReady(false);
+                  app.setSelfieShots(0);
+                  app.setSelfieConsent(false);
+                  app.showToast('Face data deleted');
+                }}
+              />
+            ) : (
+              <SettingRow
+                icon="camera-outline"
+                label="Add my face (simulated)"
+                onPress={() => {
+                  app.setSelfieShots(3);
+                  app.setSelfieConsent(true);
+                  app.setFutureYouReady(true);
+                  app.showToast('Future you created (simulated)');
+                }}
+              />
+            )}
+          </View>
+
+          {/* Settings */}
+          <Text style={styles.groupLabel}>SETTINGS</Text>
+          <View style={styles.group}>
+            <View style={styles.row}>
+              <RowIcon name="notifications-outline" />
+              <View style={styles.rowCopy}>
+                <Text style={styles.rowLabel}>Notifications</Text>
+                <Text style={styles.rowHint}>One daily nudge, never more</Text>
+              </View>
+              <InkSwitch value={app.notif} onValueChange={app.setNotif} label="Notifications" />
+            </View>
+            <Divider />
+            <SettingRow
+              icon="time-outline"
+              label="Daily nudge"
+              value={app.remTime}
+              onPress={() => app.setRemTime(nextIn(NUDGE_TIMES, app.remTime))}
+              a11y={`Daily nudge at ${app.remTime}. Tap to change`}
+            />
+            <Divider />
+            <SettingRow
+              icon="alarm-outline"
+              label="Trial reminder"
+              value={`${app.remDays} days before`}
+              onPress={() => app.setRemDays(app.remDays === 2 ? 3 : 2)}
+              a11y={`Trial reminder ${app.remDays} days before. Tap to change`}
+            />
+            <Divider />
+            <View style={styles.row}>
+              <RowIcon name="globe-outline" />
+              <View style={styles.rowCopy}>
+                <Text style={styles.rowLabel}>Region</Text>
+              </View>
+              <View style={styles.segment} accessibilityRole="radiogroup">
+                {REGIONS.map((r) => {
+                  const on = app.region === r.id;
+                  return (
+                    <Pressable
+                      key={r.id}
+                      onPress={() => app.setRegion(r.id)}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: on, checked: on }}
+                      accessibilityLabel={`${r.label} prices`}
+                      style={[styles.segmentItem, on && styles.segmentItemOn]}
+                    >
+                      <Text style={[styles.segmentText, on && styles.segmentTextOn]}>
+                        {r.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+            <Divider />
+            <SettingRow
+              icon="language-outline"
+              label="Language"
+              value={app.language}
+              onPress={() => {
+                const next = nextIn(LANGUAGES, app.language);
+                app.setLanguage(next);
+                app.showToast(`Language set to ${next} (demo copy stays in English)`);
+              }}
+              a11y={`Language ${app.language}. Tap to change`}
+            />
+            <Divider />
+            <SettingRow
+              icon="lock-closed-outline"
+              label="Privacy"
+              expanded={open === 'privacy'}
+              onPress={() => setOpen(open === 'privacy' ? null : 'privacy')}
+            />
+            {open === 'privacy' ? (
+              <Text style={styles.expandText}>
+                Your board, drops and plan stay on this device in the demo. Selfies and
+                future-you images are private, never used to train models, and you can
+                delete your face data any time. Links you drop are shown with the official
+                embed and never copied.
+              </Text>
+            ) : null}
+            <Divider />
+            <SettingRow
+              icon="information-circle-outline"
+              label="About"
+              expanded={open === 'about'}
+              onPress={() => setOpen(open === 'about' ? null : 'about')}
+            />
+            {open === 'about' ? (
+              <Text style={styles.expandText}>
+                ScrollOnward turns your 2027 vision board into an endless scroll that moves
+                you toward it. This is a clickable demo with mock data: no account, no real
+                purchases.{'\n\n'}
+                {PHOTO_CREDITS}
+              </Text>
+            ) : null}
+          </View>
+
+          <Text style={styles.groupLabel}>DEMO</Text>
+          <View style={styles.group}>
+            <SettingRow
+              icon="refresh-circle-outline"
+              label="Reset onboarding"
+              hint="Clears local demo state and returns to the splash screen"
+              danger
+              onPress={() => {
+                app.resetDemo();
+                router.replace('/');
+              }}
+            />
+          </View>
+
+          <View style={styles.footer}>
+            <Text style={styles.footerBrand}>ScrollOnward</Text>
+            <Text style={styles.footerText}>
+              Version {Constants.expoConfig?.version ?? '1.0.0'} · Demo build with mock data
+            </Text>
+          </View>
         </View>
-        <View>
-          <Text style={styles.name}>{app.name || 'You'}</Text>
-          <Text style={styles.meta}>
-            {app.city} · {app.goalIds.length} goals on your board
+      </ScrollView>
+      <Toast message={app.toast} />
+    </View>
+  );
+}
+
+function Stat({ value, label }: { value: number; label: string }) {
+  return (
+    <View style={styles.stat} accessible accessibilityLabel={`${value} ${label}`}>
+      <Text style={styles.statValue}>{value}</Text>
+      <Text style={styles.statLabel} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+// react-native-web tints the "on" thumb teal unless told otherwise.
+const webSwitchProps =
+  Platform.OS === 'web' ? ({ activeThumbColor: colors.white } as object) : null;
+
+function InkSwitch({
+  value,
+  onValueChange,
+  label,
+}: {
+  value: boolean;
+  onValueChange: (v: boolean) => void;
+  label: string;
+}) {
+  return (
+    <Switch
+      value={value}
+      onValueChange={onValueChange}
+      accessibilityLabel={label}
+      trackColor={{ false: '#d9d4c9', true: colors.ink }}
+      thumbColor={colors.white}
+      {...webSwitchProps}
+    />
+  );
+}
+
+function Divider() {
+  return <View style={styles.divider} />;
+}
+
+function RowIcon({ name, danger }: { name: IconName; danger?: boolean }) {
+  return (
+    <View style={[styles.rowIcon, danger && styles.rowIconDanger]}>
+      <Ionicons name={name} size={17} color={danger ? colors.danger : colors.ink} />
+    </View>
+  );
+}
+
+function SettingRow({
+  icon,
+  label,
+  value,
+  hint,
+  danger,
+  expanded,
+  onPress,
+  a11y,
+}: {
+  icon: IconName;
+  label: string;
+  value?: string;
+  hint?: string;
+  danger?: boolean;
+  expanded?: boolean;
+  onPress: () => void;
+  a11y?: string;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={a11y ?? label}
+      accessibilityState={expanded === undefined ? undefined : { expanded }}
+      style={({ pressed }) => [styles.row, pressed && { opacity: 0.65 }]}
+    >
+      <RowIcon name={icon} danger={danger} />
+      <View style={styles.rowCopy}>
+        <Text style={[styles.rowLabel, danger && { color: colors.danger }]}>{label}</Text>
+        {hint ? <Text style={styles.rowHint}>{hint}</Text> : null}
+      </View>
+      {value ? <Text style={styles.rowValue}>{value}</Text> : null}
+      <Ionicons
+        name={
+          expanded === undefined
+            ? 'chevron-forward'
+            : expanded
+              ? 'chevron-up'
+              : 'chevron-down'
+        }
+        size={16}
+        color="#a09a8d"
+      />
+    </Pressable>
+  );
+}
+
+/** A compact collage of the board: one large tile and up to two small ones. */
+function BoardPreview({
+  goalIds,
+  futureYou,
+  onOpen,
+}: {
+  goalIds: GoalId[];
+  futureYou: boolean;
+  onOpen: () => void;
+}) {
+  const tiles = goalIds.slice(0, 3).map((id) => {
+    const g = getGoal(id);
+    const useFy = futureYou && !!g.fy;
+    return { id, title: g.title, source: useFy && g.fy ? g.fy : g.img, useFy };
+  });
+  const more = goalIds.length - tiles.length;
+  const [big, ...rest] = tiles;
+
+  return (
+    <Pressable
+      onPress={onOpen}
+      accessibilityRole="button"
+      accessibilityLabel={`Board preview with ${goalIds.length} ${
+        goalIds.length === 1 ? 'goal' : 'goals'
+      }. Open the full board`}
+      style={styles.preview}
+    >
+      <View style={styles.previewBig}>
+        <Image source={big.source} style={styles.previewImg} contentFit="cover" />
+        {big.useFy ? (
+          <View style={styles.fyBadge}>
+            <Text style={styles.fyBadgeText}>YOU IN 2027</Text>
+          </View>
+        ) : null}
+        <View style={styles.previewChip}>
+          <View style={styles.goalDot} />
+          <Text style={styles.previewChipText} numberOfLines={1}>
+            {big.title}
           </Text>
         </View>
       </View>
-
-      <Text style={styles.sectionTitle}>My 2027 board</Text>
-      <MasonryBoard
-        goalIds={app.goalIds}
-        showFutureYou={app.futureYouReady && app.futureYouOn}
-      />
-      <Text style={[styles.sectionTitle, { fontSize: 22, marginTop: 22 }]}>
-        You might love
-      </Text>
-      <YouMightLove
-        board={app.goalIds}
-        onAdd={(id) => {
-          app.addGoal(id);
-          app.showToast(`${getGoal(id).title} added`);
-        }}
-      />
-
-      <Group title="Subscription">
-        <Row label="Plan" value={`ScrollOnward Plus, ${planLabel}`} />
-        <Row label="Status" value={statusLabel} />
-        <Row label="Region" value={app.region === 'AR' ? 'Argentina' : 'United States'} />
-        <Row label="Trial reminder" value={`${app.remDays} days before`} />
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-          <Chip
-            label="US prices"
-            on={app.region === 'US'}
-            onPress={() => app.setRegion('US')}
-          />
-          <Chip
-            label="Argentina prices"
-            on={app.region === 'AR'}
-            onPress={() => app.setRegion('AR')}
-          />
-          <Chip
-            label="Restore purchases"
-            onPress={async () => {
-              await app.services.subscriptions.restore();
-              app.showToast('Restore purchases (simulated): you are up to date');
-            }}
-          />
+      {rest.length ? (
+        <View style={styles.previewCol}>
+          {rest.map((t, i) => (
+            <View key={t.id} style={styles.previewSmall}>
+              <Image source={t.source} style={styles.previewImg} contentFit="cover" />
+              {more > 0 && i === rest.length - 1 ? (
+                <View style={styles.previewMore}>
+                  <Text style={styles.previewMoreText}>+{more}</Text>
+                </View>
+              ) : (
+                <View style={styles.previewChip}>
+                  <View style={styles.goalDot} />
+                  <Text style={styles.previewChipText} numberOfLines={1}>
+                    {t.title}
+                  </Text>
+                </View>
+              )}
+            </View>
+          ))}
         </View>
-      </Group>
-
-      <Group title="Future you">
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <Text style={{ flex: 1, fontSize: 15, fontFamily: fonts.sans }}>
-            Show future me tiles
-          </Text>
-          <SoftSwitch value={app.futureYouOn} onValueChange={app.setFutureYouOn} />
-        </View>
-        <Text style={styles.note}>
-          {app.futureYouReady
-            ? 'Selfies and generated images stored privately (demo). Never used for training.'
-            : 'No face data stored.'}
-        </Text>
-        {app.futureYouReady ? (
-          <View style={styles.fyRow}>
-            {[Images.fy_tango, Images.fy_paris, Images.fy_run, Images.fy_mountains].map(
-              (src, i) => (
-                <Image
-                  key={i}
-                  source={src}
-                  style={{ width: 70, height: 90, borderRadius: 10 }}
-                  contentFit="cover"
-                />
-              ),
-            )}
-          </View>
-        ) : null}
-        <View style={{ marginTop: 10 }}>
-          {app.futureYouReady ? (
-            <Chip
-              label="Delete my face data"
-              onPress={() => {
-                app.setFutureYouReady(false);
-                app.setSelfieShots(0);
-                app.setSelfieConsent(false);
-                app.showToast('Face data deleted');
-              }}
-            />
-          ) : (
-            <Chip
-              label="Add my face (simulated)"
-              onPress={() => {
-                app.setSelfieShots(3);
-                app.setSelfieConsent(true);
-                app.setFutureYouReady(true);
-                app.showToast('Future you created (simulated)');
-              }}
-            />
-          )}
-        </View>
-      </Group>
-
-      <Group title="Demo">
-        <Pressable
-          onPress={() => {
-            app.resetDemo();
-            router.replace('/');
-          }}
-          style={styles.reset}
-        >
-          <Text style={styles.resetText}>Reset onboarding</Text>
-        </Pressable>
-        <Text style={styles.note}>
-          Clears local demo state and returns to the splash screen.
-        </Text>
-      </Group>
-
-      <Group title="Photo credits">
-        <Text style={styles.credits}>{PHOTO_CREDITS}</Text>
-      </Group>
-    </ScrollView>
-  );
-}
-
-function Group({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <View style={styles.group}>
-      <Text style={styles.groupTitle}>{title.toUpperCase()}</Text>
-      {children}
-    </View>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.row}>
-      <Text style={styles.rowLabel}>{label}</Text>
-      <Text style={styles.rowValue}>{value}</Text>
-    </View>
+      ) : null}
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
-  header: { flexDirection: 'row', gap: 14, alignItems: 'center' },
+  content: { paddingHorizontal: 18 },
+  column: { width: '100%', maxWidth: 560, alignSelf: 'center' },
+
+  header: { flexDirection: 'row', gap: 16, alignItems: 'center' },
+  avatarRing: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    padding: 3,
+    borderWidth: 2,
+    borderColor: colors.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarRingOn: { borderColor: colors.warm },
   avatar: {
-    width: 64,
-    height: 64,
-    borderRadius: 99,
+    width: 78,
+    height: 78,
+    borderRadius: 39,
     overflow: 'hidden',
     backgroundColor: colors.ink,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarLetter: {
-    color: colors.white,
+  avatarImg: { width: 78, height: 78 },
+  avatarLetter: { color: colors.white, fontFamily: fonts.serif, fontSize: 34 },
+  headerCopy: { flex: 1, minWidth: 0 },
+  name: {
     fontFamily: fonts.serif,
-    fontSize: 28,
-  },
-  name: { fontFamily: fonts.serif, fontSize: 26, color: colors.ink },
-  meta: { color: colors.muted, fontSize: 14, fontFamily: fonts.sans },
-  sectionTitle: {
-    fontFamily: fonts.serif,
-    fontSize: 30,
-    marginTop: 22,
+    fontSize: 32,
+    lineHeight: 38,
+    letterSpacing: -0.3,
     color: colors.ink,
   },
-  group: {
-    marginTop: 18,
+  meta: { color: colors.muted, fontSize: 14, lineHeight: 19, fontFamily: fonts.sans },
+  headerPills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+  plusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: colors.ink,
+    borderRadius: 99,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  plusPillText: { fontFamily: fonts.sansSemi, fontSize: 12, lineHeight: 16, color: colors.white },
+  softPill: {
+    backgroundColor: '#ffe9c2',
+    borderRadius: 99,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  softPillText: { fontFamily: fonts.sansSemi, fontSize: 12, lineHeight: 16, color: '#7a4b00' },
+
+  stats: { flexDirection: 'row', gap: 10, marginTop: 20 },
+  stat: {
+    flex: 1,
     backgroundColor: colors.white,
     borderWidth: 1,
     borderColor: colors.line,
-    borderRadius: 18,
-    padding: 16,
+    borderRadius: 20,
+    paddingVertical: 12,
+    alignItems: 'center',
   },
-  groupTitle: {
-    fontSize: 12,
-    fontFamily: fonts.sansBold,
-    color: colors.muted,
-    letterSpacing: 0.8,
-    marginBottom: 10,
-  },
-  row: {
+  statValue: { fontFamily: fonts.serif, fontSize: 28, lineHeight: 32, color: colors.ink },
+  statLabel: { fontFamily: fonts.sans, fontSize: 13, lineHeight: 18, color: colors.muted },
+
+  sectionRow: {
     flexDirection: 'row',
+    alignItems: 'baseline',
     justifyContent: 'space-between',
-    gap: 10,
-    paddingVertical: 6,
+    marginTop: 28,
+    marginBottom: 12,
   },
-  rowLabel: { color: colors.muted, fontSize: 14.5, fontFamily: fonts.sans },
-  rowValue: {
-    flex: 1,
-    textAlign: 'right',
-    fontSize: 14.5,
-    fontFamily: fonts.sans,
+  sectionTitle: { fontFamily: fonts.serif, fontSize: 27, lineHeight: 32, color: colors.ink },
+  sectionTitleSm: { fontFamily: fonts.serif, fontSize: 23, lineHeight: 28, color: colors.ink },
+  sectionLink: {
+    fontFamily: fonts.sansSemi,
+    fontSize: 14,
+    color: colors.ink,
+    textDecorationLine: 'underline',
+  },
+  sectionMeta: { fontFamily: fonts.sansMedium, fontSize: 13.5, color: colors.muted },
+
+  preview: { flexDirection: 'row', gap: 8, height: 216 },
+  previewBig: { flex: 1.2, borderRadius: 22, overflow: 'hidden', backgroundColor: '#ece7dc' },
+  previewCol: { flex: 1, gap: 8 },
+  previewSmall: { flex: 1, borderRadius: 20, overflow: 'hidden', backgroundColor: '#ece7dc' },
+  previewImg: { width: '100%', height: '100%' },
+  previewChip: {
+    position: 'absolute',
+    left: 8,
+    bottom: 8,
+    maxWidth: '88%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    borderRadius: 99,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  previewChipText: {
+    flexShrink: 1,
+    fontFamily: fonts.sansSemi,
+    fontSize: 12.5,
+    lineHeight: 16,
     color: colors.ink,
   },
-  note: {
-    fontSize: 13,
-    color: colors.muted,
-    marginTop: 8,
-    fontFamily: fonts.sans,
-    lineHeight: 18,
+  previewMore: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(20,20,20,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  fyRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
-  reset: {
-    alignSelf: 'flex-start',
-    backgroundColor: colors.ink,
-    borderRadius: 999,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+  previewMoreText: { fontFamily: fonts.serif, fontSize: 30, color: colors.white },
+  fyBadge: {
+    position: 'absolute',
+    left: 8,
+    top: 8,
+    backgroundColor: 'rgba(20,20,20,0.66)',
+    borderRadius: 99,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
-  resetText: {
+  fyBadgeText: {
     color: colors.white,
-    fontFamily: fonts.sansSemi,
-    fontSize: 15,
+    fontSize: 10,
+    lineHeight: 13,
+    fontFamily: fonts.sansBold,
+    letterSpacing: 0.6,
   },
-  credits: {
-    fontSize: 12,
-    color: colors.muted,
-    lineHeight: 18,
+  boardEmpty: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: '#d9d4c9',
+    borderRadius: 20,
+    padding: 18,
+  },
+  boardEmptyText: {
+    flex: 1,
     fontFamily: fonts.sans,
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.muted,
   },
+
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
+  goalChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: 99,
+    paddingHorizontal: 12,
+    minHeight: 34,
+  },
+  goalDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#e08a00' },
+  goalChipText: { fontFamily: fonts.sansMedium, fontSize: 13.5, color: colors.ink },
+
+  loveScroll: { marginHorizontal: -18 },
+  loveRow: { gap: 10, paddingHorizontal: 18 },
+  loveTile: { width: 128 },
+  loveImg: { width: 128, height: 150, borderRadius: 18 },
+  lovePlus: {
+    position: 'absolute',
+    right: 8,
+    top: 8,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loveTitle: {
+    fontFamily: fonts.sansSemi,
+    fontSize: 13.5,
+    lineHeight: 18,
+    color: colors.ink,
+    marginTop: 8,
+  },
+  loveArea: { fontFamily: fonts.sans, fontSize: 12.5, lineHeight: 17, color: colors.muted },
+
+  subCard: {
+    marginTop: 28,
+    backgroundColor: colors.ink,
+    borderRadius: 26,
+    padding: 18,
+    boxShadow: '0px 12px 28px rgba(20,20,20,0.16)',
+  },
+  subTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  subBrand: { fontFamily: fonts.serif, fontSize: 24, lineHeight: 29, color: colors.white },
+  pill: { borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4 },
+  pillText: { fontFamily: fonts.sansBold, fontSize: 10.5, lineHeight: 14, letterSpacing: 0.8 },
+  pillWarm: { backgroundColor: colors.warm },
+  pillWarmText: { color: colors.ink },
+  pillGreen: { backgroundColor: '#bfe8cf' },
+  pillGreenText: { color: '#0f4a2c' },
+  pillGhost: { backgroundColor: 'rgba(255,255,255,0.16)' },
+  pillGhostText: { color: colors.white },
+  subPlan: {
+    fontFamily: fonts.sansSemi,
+    fontSize: 16,
+    lineHeight: 22,
+    color: colors.white,
+    marginTop: 10,
+  },
+  subRenewal: {
+    fontFamily: fonts.sans,
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#cfcac0',
+    marginTop: 4,
+  },
+  subCta: {
+    marginTop: 14,
+    height: 50,
+    borderRadius: 99,
+    backgroundColor: colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  subCtaText: { fontFamily: fonts.sansSemi, fontSize: 16, color: colors.ink },
+  subRows: {
+    marginTop: 16,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 18,
+    paddingHorizontal: 14,
+  },
+  subRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50 },
+  subRowText: { flex: 1, fontFamily: fonts.sansMedium, fontSize: 15, color: colors.white },
+  subDivider: { height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.18)' },
+
+  groupLabel: {
+    marginTop: 26,
+    marginBottom: 8,
+    marginLeft: 4,
+    fontSize: 12,
+    fontFamily: fonts.sansSemi,
+    color: colors.muted,
+    letterSpacing: 1.1,
+  },
+  group: {
+    backgroundColor: colors.white,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: 22,
+    paddingHorizontal: 14,
+  },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 9 },
+  rowIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: '#f3efe6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowIconDanger: { backgroundColor: '#fbeae7' },
+  rowCopy: { flex: 1, minWidth: 0 },
+  rowLabel: { fontFamily: fonts.sansMedium, fontSize: 15.5, lineHeight: 21, color: colors.ink },
+  rowHint: {
+    fontFamily: fonts.sans,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: colors.muted,
+    marginTop: 1,
+  },
+  rowValue: { fontFamily: fonts.sans, fontSize: 14.5, color: colors.muted },
+  divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.line, marginLeft: 46 },
+  expandText: {
+    fontFamily: fonts.sans,
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: '#55514a',
+    paddingLeft: 46,
+    paddingBottom: 14,
+    marginTop: -2,
+  },
+  fyRow: { flexDirection: 'row', gap: 8, paddingBottom: 14 },
+  fyImg: { flex: 1, aspectRatio: 0.75, borderRadius: 14 },
+
+  segment: {
+    flexDirection: 'row',
+    backgroundColor: '#efeadf',
+    borderRadius: 99,
+    padding: 3,
+  },
+  segmentItem: {
+    minHeight: 30,
+    paddingHorizontal: 12,
+    borderRadius: 99,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentItemOn: {
+    backgroundColor: colors.white,
+    boxShadow: '0px 1px 3px rgba(20,20,20,0.12)',
+  },
+  segmentText: { fontFamily: fonts.sansMedium, fontSize: 13, color: '#5f5b53' },
+  segmentTextOn: { fontFamily: fonts.sansSemi, color: colors.ink },
+
+  footer: { alignItems: 'center', marginTop: 30, gap: 2 },
+  footerBrand: { fontFamily: fonts.serifItalic, fontStyle: 'italic', fontSize: 18, color: colors.ink },
+  footerText: { fontFamily: fonts.sans, fontSize: 12.5, lineHeight: 18, color: colors.muted },
 });
