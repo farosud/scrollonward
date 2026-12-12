@@ -33,8 +33,10 @@ type Persisted = {
   onboardingStep: OnboardingStep;
   name: string;
   ageRange: string;
+  /** Free typed city (city level only, never GPS). Empty until the user types it. */
   city: string;
-  language: string;
+  /** Languages the user wants content in. At least one once onboarding is done. */
+  languages: string[];
   areas: LifeArea[];
   board: BoardItem[];
   goalIds: GoalId[];
@@ -62,6 +64,8 @@ type Persisted = {
 };
 
 type AppContextValue = Persisted & {
+  /** Primary language: first of `languages`. Kept for callers that want one. */
+  language: string;
   hydrated: boolean;
   toast: string;
   showToast: (msg: string) => void;
@@ -72,7 +76,9 @@ type AppContextValue = Persisted & {
   setName: (v: string) => void;
   setAgeRange: (v: string) => void;
   setCity: (v: string) => void;
+  /** Replaces the selection with a single language. */
   setLanguage: (v: string) => void;
+  toggleLanguage: (v: string) => void;
   toggleArea: (a: LifeArea) => void;
   addGoal: (id: GoalId, kind?: BoardItem['kind']) => void;
   removeGoal: (id: GoalId) => void;
@@ -113,8 +119,8 @@ const defaults: Persisted = {
   onboardingStep: 'welcome',
   name: 'Emi',
   ageRange: '25 to 34',
-  city: 'Mendoza',
-  language: 'English',
+  city: '',
+  languages: ['English'],
   areas: ['Hobbies', 'Travel', 'Health'],
   board: [],
   goalIds: [],
@@ -154,6 +160,18 @@ function toggleIn(arr: string[], v: string): string[] {
   return arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
 }
 
+/** Upgrades state saved before languages became a list and city became free text. */
+function migrate(raw: unknown): Partial<Persisted> {
+  const { language, ...rest } = (raw ?? {}) as Partial<Persisted> & { language?: unknown };
+  if (!Array.isArray(rest.languages)) {
+    if (typeof language === 'string' && language) rest.languages = [language];
+    else delete rest.languages;
+  }
+  // 'Other' was a chip in the old fixed city list, not a place.
+  if (typeof rest.city !== 'string' || rest.city === 'Other') delete rest.city;
+  return rest;
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<Persisted>(defaults);
   const [hydrated, setHydrated] = useState(false);
@@ -165,7 +183,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       try {
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
         if (raw && !cancelled) {
-          const parsed = JSON.parse(raw) as Partial<Persisted>;
+          const parsed = migrate(JSON.parse(raw));
           setState((s) => ({ ...s, ...parsed, phase: parsed.phase ?? 'splash' }));
         }
       } catch {
@@ -249,6 +267,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<AppContextValue>(
     () => ({
       ...state,
+      language: state.languages[0] ?? 'English',
       hydrated,
       toast,
       showToast,
@@ -259,7 +278,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setName: (v) => patch({ name: v }),
       setAgeRange: (v) => patch({ ageRange: v }),
       setCity: (v) => patch({ city: v }),
-      setLanguage: (v) => patch({ language: v }),
+      setLanguage: (v) => patch({ languages: [v] }),
+      toggleLanguage: (v) =>
+        setState((s) => ({ ...s, languages: toggleIn(s.languages, v) })),
       toggleArea: (a) =>
         setState((s) => {
           const on = s.areas.includes(a);

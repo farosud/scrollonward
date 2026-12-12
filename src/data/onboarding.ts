@@ -19,7 +19,22 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
 ];
 
 export const AGE_RANGES = ['18 to 24', '25 to 34', '35 to 44', '45+'] as const;
-export const CITIES = ['Mendoza', 'Buenos Aires', 'Other'] as const;
+
+/** Multi-select on the About you step. At least one is required. */
+export const LANGUAGES = [
+  'English',
+  'Spanish',
+  'Portuguese',
+  'French',
+  'Italian',
+  'German',
+] as const;
+
+/** The city is typed freely (city level, never GPS). This is only the hint. */
+export const CITY_PLACEHOLDER = 'Mendoza, Argentina';
+
+export const REMINDER_TIMES = ['08:00', '13:00', '21:00'] as const;
+export const TRIAL_REMINDER_DAYS = [2, 3] as const;
 
 export const WIN_OPTIONS = [
   'Dance a full tanda at a milonga',
