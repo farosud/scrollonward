@@ -1,221 +1,628 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused, useLocalSearchParams } from 'expo-router';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Dimensions,
-  FlatList,
-  Pressable,
+  Platform,
+  ScrollView,
   StyleSheet,
   Text,
   View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
+  type FlatList,
+  type LayoutChangeEvent,
+  type ViewStyle,
+  type ScrollViewInstance,
 } from 'react-native';
+import Animated, {
+  FadeIn,
+  useAnimatedReaction,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CardDetailSheet } from '@/src/components/feed/CardDetailSheet';
 import { FeedCardView } from '@/src/components/feed/FeedCardView';
-import { Toast } from '@/src/components/ui/primitives';
-import { makeCards } from '@/src/data/content';
-import { getGoal } from '@/src/data/goals';
+import { FeedToast } from '@/src/components/feed/FeedToast';
+import { PlanSheet } from '@/src/components/feed/PlanSheet';
+import { PressableScale } from '@/src/components/feed/ui';
+import {
+  DEFAULT_GOALS,
+  GOAL_SHORT,
+  STRETCH,
+  makeFeed,
+  makeFeedItem,
+  type FeedItem,
+} from '@/src/data/feed';
+import { GOALS, getGoal } from '@/src/data/goals';
 import { useApp } from '@/src/state/AppContext';
 import { colors, fonts } from '@/src/theme/colors';
-import type { FeedCard, GoalId } from '@/src/types';
+import type { GoalId } from '@/src/types';
 
-const { height: WINDOW_H } = Dimensions.get('window');
+type Filter = 'all' | GoalId;
+
+type FeedState = {
+  /** Bumped whenever the feed starts over, so the list remounts at the top. */
+  epoch: number;
+  filter: Filter;
+  local: boolean;
+  goalsKey: string;
+  items: FeedItem[];
+};
+
+const FIRST_BATCH = STRETCH;
+
+// Web: CSS scroll snapping on the list's scroll container. Each card is a
+// mandatory stop (see FeedCardView), so the feed pages one card at a time.
+const WEB_LIST =
+  Platform.OS === 'web'
+    ? ({ scrollSnapType: 'y mandatory', overscrollBehaviorY: 'contain' } as unknown as ViewStyle)
+    : null;
+
+function isGoalId(v: unknown): v is GoalId {
+  return typeof v === 'string' && GOALS.some((g) => g.id === v);
+}
+
+function goalsFor(filter: Filter, goals: GoalId[]) {
+  return filter === 'all' ? goals : [filter];
+}
 
 export default function FeedScreen() {
   const insets = useSafeAreaInsets();
   const app = useApp();
-  const [filter, setFilter] = useState<'all' | GoalId>('all');
-  const [count, setCount] = useState(16);
-  const countRef = useRef(count);
-  useEffect(() => {
-    countRef.current = count;
-  }, [count]);
-  const cardH = WINDOW_H - 64 - Math.max(insets.bottom, 0);
+  const focused = useIsFocused();
+  const params = useLocalSearchParams<{ goal?: string; t?: string }>();
 
-  const goals = useMemo(
-    () =>
-      (app.goalIds.length
-        ? app.goalIds
-        : (['tango', 'paris', 'run'] as GoalId[])) as GoalId[],
+  const goals = useMemo<GoalId[]>(
+    () => (app.goalIds.length ? app.goalIds : DEFAULT_GOALS),
     [app.goalIds],
   );
+  const goalsKey = goals.join(',');
+  const local = app.localCards;
 
-  const cards = useMemo(() => {
-    const feedGoals = filter === 'all' ? goals : [filter];
-    return makeCards(count, feedGoals);
-  }, [count, filter, goals]);
+  /* ---------------- filter ---------------- */
 
-  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const y = e.nativeEvent.contentOffset.y;
-    const h = e.nativeEvent.layoutMeasurement.height || cardH;
-    const index = Math.round(y / h);
-    if (index >= countRef.current - 4) {
-      setCount((c) => c + 12);
+  const [picked, setPicked] = useState<Filter>('all');
+  // Explore can send people here with ?goal=tango.
+  const paramKey = params.goal ? `${params.goal}:${params.t ?? ''}` : '';
+  const [seenParam, setSeenParam] = useState('');
+  if (paramKey !== seenParam) {
+    setSeenParam(paramKey);
+    if (isGoalId(params.goal)) setPicked(params.goal);
+  }
+  const filter: Filter = picked !== 'all' && !goals.includes(picked) ? 'all' : picked;
+
+  /* ---------------- the endless list ---------------- */
+
+  const [feed, setFeed] = useState<FeedState>(() => ({
+    epoch: 0,
+    filter,
+    local,
+    goalsKey,
+    items: makeFeed(FIRST_BATCH, goalsFor(filter, goals), { local }),
+  }));
+  if (feed.filter !== filter || feed.local !== local || feed.goalsKey !== goalsKey) {
+    const onlyAdded = feed.goalsKey.split(',').every((g) => goals.includes(g as GoalId));
+    if (feed.filter === filter && feed.local === local && onlyAdded) {
+      // A goal was added to the board: keep the place, new cards pick it up.
+      setFeed({ ...feed, goalsKey });
+    } else {
+      setFeed({
+        epoch: feed.epoch + 1,
+        filter,
+        local,
+        goalsKey,
+        items: makeFeed(FIRST_BATCH, goalsFor(filter, goals), { local }),
+      });
     }
-  };
+  }
+  const items = feed.items;
+  const epoch = feed.epoch;
 
-  const renderItem = ({ item }: { item: FeedCard }) => (
-    <FeedCardView
-      card={item}
-      height={cardH}
-      saved={app.isSaved(item.id)}
-      planned={app.inPlan(item.id)}
-      didIt={!!app.didIt[item.id]}
-      showFutureYou={app.futureYouReady && app.futureYouOn}
-      inBoard={item.next ? app.goalIds.includes(item.next) : true}
-      onSave={() => {
-        app.toggleSave({
-          id: item.id,
-          title: item.title,
-          goal: item.goal,
-          img: item.img,
-          type: item.type,
-        });
-        app.showToast(
-          app.isSaved(item.id)
-            ? 'Removed from saved'
-            : `Saved for ${getGoal(item.goal).title.toLowerCase()}`,
-        );
-      }}
-      onPlan={() => {
-        if (app.inPlan(item.id)) {
-          app.showToast("Already in this week's plan");
-          return;
-        }
-        const title =
-          item.type === 'event'
-            ? 'Go to Milonga del Viernes, Fri 21:30'
-            : item.type === 'school'
-              ? 'Take the Thursday beginner class'
-              : item.type === 'lesson'
-                ? `Watch: ${item.title}`
-                : item.title;
-        app.addToPlan({ id: item.id, title, goal: item.goal, done: false });
-        app.showToast("Added to this week's plan");
-      }}
-      onDidIt={() => {
-        app.markDidIt(item.id);
-        app.showToast('Nice. Marked as done.');
-      }}
-      onLess={() => {
-        app.markLess(item.id);
-        app.showToast('Got it. Showing less like this.');
-      }}
-      onStay={() => {
-        setFilter(item.goal);
-        setCount(16);
-      }}
-      onMix={() => {
-        setFilter('all');
-        setCount(16);
-      }}
-      onAddNext={() => {
-        if (item.next) {
-          app.addGoal(item.next);
-          app.showToast(`${getGoal(item.next).title} added to your board`);
-        }
-      }}
-    />
+  // Never capped: whenever the end gets close, another stretch is added.
+  const loadMore = useCallback(() => {
+    setFeed((f) => {
+      const g = goalsFor(f.filter, f.goalsKey.split(',') as GoalId[]);
+      const more = Array.from({ length: STRETCH }, (_, k) =>
+        makeFeedItem(f.items.length + k, g, { local: f.local }),
+      );
+      return { ...f, items: f.items.concat(more) };
+    });
+  }, []);
+
+  /* ---------------- sizing and paging ---------------- */
+
+  const [detail, setDetail] = useState<FeedItem | null>(null);
+  const [planFor, setPlanFor] = useState<FeedItem | null>(null);
+  const [cardH, setCardH] = useState(0);
+  const [activeState, setActiveState] = useState({ epoch: 0, index: 0 });
+  const activeIndex = activeState.epoch === epoch ? activeState.index : 0;
+
+  // The latest values, for callbacks that must not be re-created.
+  const live = useRef({ count: items.length, epoch, cardH, sheetOpen: false, loadMore });
+  useEffect(() => {
+    live.current = {
+      count: items.length,
+      epoch,
+      cardH,
+      sheetOpen: !!detail || !!planFor,
+      loadMore,
+    };
+  });
+
+  const listRef = useRef<FlatList<FeedItem>>(null);
+  const scrollY = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler((e) => {
+    scrollY.value = e.contentOffset.y;
+  });
+
+  /** The card on screen right now, straight from the scroll position. */
+  const currentIndex = useCallback(() => {
+    const h = live.current.cardH;
+    return h > 0 ? Math.max(0, Math.round(scrollY.get() / h)) : 0;
+  }, [scrollY]);
+
+  // Cards fill exactly the space the list gets: the window minus the tab bar
+  // (and whatever safe areas the tab bar covers). Measured, not guessed.
+  const pinned = useRef(0);
+  const onBoxLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      const h = Math.round(e.nativeEvent.layout.height);
+      if (h <= 0 || Math.abs(live.current.cardH - h) < 1) return;
+      // Remember the card on screen so a resize or rotation keeps it there.
+      pinned.current = currentIndex();
+      setCardH(h);
+    },
+    [currentIndex],
   );
+  useEffect(() => {
+    if (cardH > 0 && pinned.current > 0) {
+      listRef.current?.scrollToOffset({ offset: pinned.current * cardH, animated: false });
+    }
+  }, [cardH]);
+
+  const onIndex = useCallback((index: number) => {
+    const l = live.current;
+    setActiveState((s) => (s.epoch === l.epoch && s.index === index ? s : { epoch: l.epoch, index }));
+    // Never capped: whenever the end gets close, another stretch is added.
+    if (index >= l.count - 5) l.loadMore();
+  }, []);
+  useAnimatedReaction(
+    () => (cardH > 0 ? Math.max(0, Math.round(scrollY.value / cardH)) : 0),
+    (index, prev) => {
+      if (index !== prev) scheduleOnRN(onIndex, index);
+    },
+    [cardH, onIndex],
+  );
+
+  // The list remounts at the top when the feed starts over.
+  useEffect(() => {
+    scrollY.set(0);
+  }, [epoch, scrollY]);
+
+  const goTo = useCallback((index: number) => {
+    const l = live.current;
+    if (l.cardH <= 0) return;
+    const next = Math.max(0, Math.min(l.count - 1, index));
+    listRef.current?.scrollToOffset({ offset: next * l.cardH, animated: true });
+  }, []);
+
+  // Web: arrow keys, page keys and j / k move one card at a time.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !focused) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return;
+      if (live.current.sheetOpen || e.metaKey || e.ctrlKey || e.altKey) return;
+      const dir =
+        e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === 'j'
+          ? 1
+          : e.key === 'ArrowUp' || e.key === 'PageUp' || e.key === 'k'
+            ? -1
+            : 0;
+      if (!dir) return;
+      e.preventDefault();
+      goTo(currentIndex() + dir);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [focused, goTo, currentIndex]);
+
+  // Web: a mouse wheel notch or a trackpad swipe moves exactly one card. CSS
+  // snapping alone sends a single notch back to where it started.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || cardH <= 0) return;
+    const node = listRef.current?.getScrollableNode?.() as HTMLElement | undefined;
+    if (!node || typeof node.addEventListener !== 'function') return;
+    let locked = false;
+    let lockedAt = 0;
+    let lastAbs = 0;
+    let idle: ReturnType<typeof setTimeout> | undefined;
+    const onWheel = (e: WheelEvent) => {
+      // Leave pinch zoom and sideways carousels alone.
+      if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      const abs = Math.abs(e.deltaY) * (e.deltaMode === 1 ? 32 : 1);
+      if (idle) clearTimeout(idle);
+      idle = setTimeout(() => {
+        locked = false;
+        lastAbs = 0;
+      }, 140);
+      const now = Date.now();
+      // During trackpad inertia a new push shows up as deltas growing again.
+      const fresh = locked && now - lockedAt > 380 && abs > 24 && abs > lastAbs * 1.6;
+      lastAbs = abs;
+      if (abs < 4 || (locked && !fresh)) return;
+      locked = true;
+      lockedAt = now;
+      const h = live.current.cardH;
+      if (h > 0) goTo(Math.round(node.scrollTop / h) + (e.deltaY > 0 ? 1 : -1));
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      node.removeEventListener('wheel', onWheel);
+      if (idle) clearTimeout(idle);
+    };
+  }, [cardH, epoch, goTo]);
+
+  /* ---------------- actions ---------------- */
+
+  const appRef = useRef(app);
+  useEffect(() => {
+    appRef.current = app;
+  });
+
+  const onSave = useCallback((item: FeedItem) => {
+    const a = appRef.current;
+    const was = a.isSaved(item.id);
+    a.toggleSave({
+      id: item.id,
+      title: item.type === 'tidbit' ? item.body : item.title,
+      goal: item.goal,
+      img: item.img,
+      type: item.type,
+    });
+    a.showToast(was ? 'Removed from saved' : `Saved. Helps: ${getGoal(item.goal).title}`);
+  }, []);
+
+  const addToPlan = useCallback((item: FeedItem) => {
+    const a = appRef.current;
+    if (a.inPlan(item.id)) {
+      a.showToast("Already in this week's plan");
+      return;
+    }
+    a.addToPlan({
+      id: item.id,
+      title: item.planTitle,
+      goal: item.type === 'adjacent' && item.next ? item.next : item.goal,
+      done: false,
+    });
+    a.showToast("Added to this week's plan");
+  }, []);
+
+  const onPlanSheet = useCallback((item: FeedItem) => {
+    if (appRef.current.inPlan(item.id)) {
+      appRef.current.showToast("Already in this week's plan");
+      return;
+    }
+    setPlanFor(item);
+  }, []);
+
+  const onDidIt = useCallback((item: FeedItem) => {
+    const a = appRef.current;
+    if (a.didIt[item.id]) {
+      a.showToast('Already marked as done. Nice work.');
+      return;
+    }
+    a.markDidIt(item.id);
+    a.showToast('Nice. Marked as done.');
+  }, []);
+
+  const onLess = useCallback(
+    (item: FeedItem) => {
+      appRef.current.markLess(item.id);
+      appRef.current.showToast('Got it. Showing less like this.');
+      goTo(item.index + 1);
+    },
+    [goTo],
+  );
+
+  const changeFilter = useCallback((next: Filter) => {
+    setPicked(next);
+  }, []);
+
+  const onStay = useCallback(
+    (item: FeedItem) => {
+      changeFilter(item.goal);
+      appRef.current.showToast(`Staying on ${GOAL_SHORT[item.goal].toLowerCase()}. It never runs out.`);
+    },
+    [changeFilter],
+  );
+
+  const onMix = useCallback(() => {
+    changeFilter('all');
+    appRef.current.showToast('Mixing all your goals');
+  }, [changeFilter]);
+
+  const onAddNext = useCallback((item: FeedItem) => {
+    if (!item.next) return;
+    appRef.current.addGoal(item.next);
+    appRef.current.showToast(`${getGoal(item.next).title} added to your board`);
+  }, []);
+
+  const onToast = useCallback((message: string) => appRef.current.showToast(message), []);
+  const onOpen = useCallback((item: FeedItem) => setDetail(item), []);
+
+  /* ---------------- render ---------------- */
+
+  // Keep the selected goal chip in view (for example after arriving from Explore).
+  const chipsRef = useRef<ScrollViewInstance>(null);
+  const chipX = useRef<Partial<Record<GoalId, number>>>({});
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const x = filter === 'all' ? 0 : (chipX.current[filter] ?? 0);
+      chipsRef.current?.scrollTo({ x: Math.max(0, x - 60), animated: true });
+    }, 60);
+    return () => clearTimeout(t);
+  }, [filter]);
+
+  const topInset = insets.top + 54;
+  const stats = useMemo(
+    () => ({
+      saved: app.saved.length,
+      planned: app.planItems.length,
+      done: Object.keys(app.didIt).length,
+    }),
+    [app.saved, app.planItems, app.didIt],
+  );
+  const savedIds = useMemo(() => new Set(app.saved.map((s) => s.id)), [app.saved]);
+  const planIds = useMemo(() => new Set(app.planItems.map((p) => p.id)), [app.planItems]);
+  const showFutureYou = app.futureYouReady && app.futureYouOn;
+
+  const renderItem = useCallback(
+    ({ item, index }: { item: FeedItem; index: number }) => (
+      <FeedCardView
+        item={item}
+        index={index}
+        height={cardH}
+        topInset={topInset}
+        scrollY={scrollY}
+        active={focused && index === activeIndex}
+        saved={savedIds.has(item.id)}
+        planned={planIds.has(item.id)}
+        didIt={!!app.didIt[item.id]}
+        showFutureYou={showFutureYou}
+        inBoard={item.next ? app.goalIds.includes(item.next) : true}
+        stats={stats}
+        onSave={onSave}
+        onPlan={addToPlan}
+        onPlanSheet={onPlanSheet}
+        onDidIt={onDidIt}
+        onLess={onLess}
+        onOpen={onOpen}
+        onStay={onStay}
+        onMix={onMix}
+        onAddNext={onAddNext}
+        onToast={onToast}
+      />
+    ),
+    [
+      cardH,
+      topInset,
+      scrollY,
+      focused,
+      activeIndex,
+      savedIds,
+      planIds,
+      app.didIt,
+      app.goalIds,
+      showFutureYou,
+      stats,
+      onSave,
+      addToPlan,
+      onPlanSheet,
+      onDidIt,
+      onLess,
+      onOpen,
+      onStay,
+      onMix,
+      onAddNext,
+      onToast,
+    ],
+  );
+
+  const getItemLayout = useCallback(
+    (_: unknown, index: number) => ({ length: cardH, offset: cardH * index, index }),
+    [cardH],
+  );
+
+  // The infinity mark breathes each time a new card lands.
+  const beat = useSharedValue(1);
+  useEffect(() => {
+    if (activeIndex > 0) {
+      beat.set(withSequence(
+        withTiming(1.28, { duration: 140 }),
+        withSpring(1, { damping: 7, stiffness: 200, mass: 0.6 }),
+      ));
+    }
+  }, [activeIndex, beat]);
+  const beatStyle = useAnimatedStyle(() => ({ transform: [{ scale: beat.value }] }));
 
   return (
     <View style={styles.screen}>
-      <FlatList
-        data={cards}
-        keyExtractor={(c) => c.id}
-        renderItem={renderItem}
-        pagingEnabled
-        showsVerticalScrollIndicator={false}
-        snapToInterval={cardH}
-        decelerationRate="fast"
-        onScroll={onScroll}
-        scrollEventThrottle={64}
-        getItemLayout={(_, index) => ({
-          length: cardH,
-          offset: cardH * index,
-          index,
-        })}
-      />
-      <View style={[styles.topBar, { top: insets.top + 8 }]} pointerEvents="box-none">
-        <View style={styles.chips} pointerEvents="auto">
-          <Pressable
-            onPress={() => {
-              setFilter('all');
-              setCount(16);
-            }}
-            style={[styles.chip, filter === 'all' && styles.chipOn]}
-          >
-            <Text style={[styles.chipText, filter === 'all' && styles.chipTextOn]}>
-              For you
-            </Text>
-          </Pressable>
+      <View style={styles.box} onLayout={onBoxLayout}>
+        {cardH > 0 ? (
+          <Animated.View key={epoch} entering={FadeIn.duration(260)} style={styles.box}>
+            <Animated.FlatList
+              ref={listRef}
+              data={items}
+              keyExtractor={(c) => c.id}
+              renderItem={renderItem}
+              getItemLayout={getItemLayout}
+              style={[styles.list, WEB_LIST]}
+              // Native paging: one card per swipe, exactly one card tall.
+              pagingEnabled={Platform.OS !== 'web'}
+              snapToInterval={cardH}
+              snapToAlignment="start"
+              decelerationRate="fast"
+              disableIntervalMomentum
+              showsVerticalScrollIndicator={false}
+              overScrollMode="never"
+              scrollsToTop={false}
+              onScroll={onScroll}
+              scrollEventThrottle={16}
+              onEndReached={loadMore}
+              onEndReachedThreshold={3}
+              initialNumToRender={2}
+              maxToRenderPerBatch={3}
+              windowSize={5}
+            />
+          </Animated.View>
+        ) : null}
+      </View>
+
+      <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
+        <ScrollView
+          ref={chipsRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.chipScroll}
+          contentContainerStyle={styles.chips}
+          accessibilityRole="tablist"
+        >
+          <FeedChip label="For you" on={filter === 'all'} onPress={() => changeFilter('all')} a11y="Show all my goals" />
           {goals.map((g) => (
-            <Pressable
+            <View
               key={g}
-              onPress={() => {
-                setFilter(g);
-                setCount(16);
+              onLayout={(e) => {
+                chipX.current[g] = e.nativeEvent.layout.x;
               }}
-              style={[styles.chip, filter === g && styles.chipOn]}
             >
-              <Text style={[styles.chipText, filter === g && styles.chipTextOn]}>
-                {getGoal(g).title}
-              </Text>
-            </Pressable>
+              <FeedChip
+                label={GOAL_SHORT[g]}
+                on={filter === g}
+                onPress={() => changeFilter(g)}
+                a11y={`Show only ${getGoal(g).title}`}
+              />
+            </View>
           ))}
-        </View>
-        <View style={styles.infinityWrap} pointerEvents="none">
-          <Text style={styles.infinity}>∞</Text>
+        </ScrollView>
+        <View
+          style={styles.endless}
+          accessible
+          accessibilityRole="text"
+          accessibilityLabel="Endless feed. No daily total."
+        >
+          <Animated.View style={beatStyle}>
+            <Ionicons name="infinite" size={19} color={colors.white} />
+          </Animated.View>
+          <Text style={styles.endlessText}>endless</Text>
         </View>
       </View>
-      <Toast message={app.toast} />
+
+      <PlanSheet
+        item={planFor}
+        onClose={() => setPlanFor(null)}
+        onAdd={(item, remind) => {
+          addToPlan(item);
+          setPlanFor(null);
+          if (remind) app.showToast("Added to this week's plan, reminder on");
+        }}
+      />
+      <CardDetailSheet
+        item={detail}
+        saved={detail ? savedIds.has(detail.id) : false}
+        planned={detail ? planIds.has(detail.id) : false}
+        onClose={() => setDetail(null)}
+        onSave={onSave}
+        onPlan={(item) => {
+          addToPlan(item);
+          setDetail(null);
+        }}
+      />
+      <FeedToast message={app.toast} top={insets.top + 56} tone="light" />
     </View>
+  );
+}
+
+function FeedChip({
+  label,
+  on,
+  onPress,
+  a11y,
+}: {
+  label: string;
+  on: boolean;
+  onPress: () => void;
+  a11y: string;
+}) {
+  return (
+    <PressableScale
+      onPress={onPress}
+      accessibilityRole="tab"
+      accessibilityLabel={a11y}
+      accessibilityState={{ selected: on }}
+      style={[styles.chip, on && styles.chipOn]}
+    >
+      <Text style={[styles.chipText, on && styles.chipTextOn]}>{label}</Text>
+    </PressableScale>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.black },
+  box: { flex: 1 },
+  list: { flex: 1 },
   topBar: {
     position: 'absolute',
-    left: 12,
-    right: 12,
+    left: 0,
+    right: 0,
+    top: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    pointerEvents: 'box-none',
   },
+  chipScroll: { flex: 1 },
   chips: {
-    flex: 1,
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    paddingRight: 8,
+    alignItems: 'center',
+    gap: 7,
+    paddingLeft: 14,
+    paddingRight: 10,
   },
   chip: {
-    height: 34,
-    paddingHorizontal: 13,
+    height: 36,
+    paddingHorizontal: 15,
     borderRadius: 99,
-    backgroundColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: 'rgba(40,40,44,0.5)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  chipOn: { backgroundColor: colors.white },
+  chipOn: { backgroundColor: colors.white, borderColor: colors.white },
   chipText: {
     color: colors.white,
-    fontSize: 13.5,
+    fontSize: 14,
     fontFamily: fonts.sansSemi,
   },
   chipTextOn: { color: colors.ink },
-  infinityWrap: {
-    width: 36,
-    height: 34,
+  endless: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 5,
+    height: 36,
+    paddingLeft: 6,
+    paddingRight: 14,
     flexShrink: 0,
   },
-  infinity: {
-    color: colors.white,
-    fontSize: 22,
-    opacity: 0.9,
-    fontFamily: fonts.serif,
+  endlessText: {
+    color: 'rgba(255,255,255,0.86)',
+    fontSize: 13.5,
+    fontFamily: fonts.sansMedium,
   },
 });
