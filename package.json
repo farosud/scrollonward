@@ -42,5 +42,8 @@
     "lint": "expo lint",
     "export:web": "expo export --platform web"
   },
-  "private": true
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  }
 }
