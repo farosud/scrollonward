@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Dimensions,
   FlatList,
@@ -26,6 +26,10 @@ export default function FeedScreen() {
   const app = useApp();
   const [filter, setFilter] = useState<'all' | GoalId>('all');
   const [count, setCount] = useState(16);
+  const countRef = useRef(count);
+  useEffect(() => {
+    countRef.current = count;
+  }, [count]);
   const cardH = WINDOW_H - 64 - Math.max(insets.bottom, 0);
 
   const goals = useMemo(
@@ -41,18 +45,13 @@ export default function FeedScreen() {
     return makeCards(count, feedGoals);
   }, [count, filter, goals]);
 
-  const onViewableItemsChanged = useCallback(
-    (info: { viewableItems: { index?: number | null }[] }) => {
-      const last = info.viewableItems[info.viewableItems.length - 1];
-      if (last?.index != null && last.index >= count - 4) {
-        setCount((c) => c + 12);
-      }
-    },
-    [count],
-  );
-
-  const onScroll = (_e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    // reserved for future scrubber; infinity mark only
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const y = e.nativeEvent.contentOffset.y;
+    const h = e.nativeEvent.layoutMeasurement.height || cardH;
+    const index = Math.round(y / h);
+    if (index >= countRef.current - 4) {
+      setCount((c) => c + 12);
+    }
   };
 
   const renderItem = ({ item }: { item: FeedCard }) => (
@@ -130,8 +129,7 @@ export default function FeedScreen() {
         snapToInterval={cardH}
         decelerationRate="fast"
         onScroll={onScroll}
-        onViewableItemsChanged={onViewableItemsChanged}
-        viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
+        scrollEventThrottle={64}
         getItemLayout={(_, index) => ({
           length: cardH,
           offset: cardH * index,
@@ -166,7 +164,9 @@ export default function FeedScreen() {
             </Pressable>
           ))}
         </View>
-        <Text style={styles.infinity}>∞</Text>
+        <View style={styles.infinityWrap} pointerEvents="none">
+          <Text style={styles.infinity}>∞</Text>
+        </View>
       </View>
       <Toast message={app.toast} />
     </View>
@@ -181,9 +181,15 @@ const styles = StyleSheet.create({
     right: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
-  chips: { flex: 1, flexDirection: 'row', flexWrap: 'nowrap', gap: 6 },
+  chips: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingRight: 8,
+  },
   chip: {
     height: 34,
     paddingHorizontal: 13,
@@ -199,6 +205,13 @@ const styles = StyleSheet.create({
     fontFamily: fonts.sansSemi,
   },
   chipTextOn: { color: colors.ink },
+  infinityWrap: {
+    width: 36,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
   infinity: {
     color: colors.white,
     fontSize: 22,

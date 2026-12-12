@@ -333,7 +333,16 @@ export function OnboardingFlow() {
                         </View>
                         <View style={{ marginTop: 12 }}>
                           <Btn
-                            label="Add to my board"
+                            label={
+                              photoPick.length > 0 &&
+                              photoPick.every((g) => app.goalIds.includes(g))
+                                ? 'Added to your board'
+                                : 'Add to my board'
+                            }
+                            ghost={
+                              photoPick.length > 0 &&
+                              photoPick.every((g) => app.goalIds.includes(g))
+                            }
                             onPress={() => {
                               photoPick.forEach((g) => app.addGoal(g, 'photo'));
                               app.showToast('Added to your board');
