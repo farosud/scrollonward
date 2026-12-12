@@ -303,7 +303,7 @@ export function TrialStep() {
   return (
     <View style={{ paddingTop: 8 }}>
       <Title>How your free trial works</Title>
-      <Card style={{ marginTop: 26, paddingBottom: 0 }}>
+      <Card style={{ marginTop: 26, paddingBottom: 6 }}>
         <Timeline days={app.remDays} compact />
       </Card>
       <Text style={styles.noPay}>No payment due now</Text>

@@ -43,7 +43,7 @@ export function Timeline({
       title: `Day ${trialDays}`,
       body: priceLabel
         ? `Your ${planName} plan starts, billed ${priceLabel}. Cancel any time before and pay nothing`
-        : `Your ${planName} plan starts. Cancel any time before`,
+        : `Your ${planName} plan starts. Cancel any time before then and pay nothing`,
     },
   ];
 
