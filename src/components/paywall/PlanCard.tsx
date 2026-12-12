@@ -1,7 +1,14 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { colors, fonts } from '@/src/theme/colors';
+
+/** Splits "$59.99 / year" into the amount and the period, for display only. */
+function splitPrice(price: string): { amount: string; period: string } {
+  const [amount, period] = price.split(' / ');
+  return period ? { amount, period: `per ${period}` } : { amount: price, period: '' };
+}
 
 export function PlanCard({
   on,
@@ -18,22 +25,34 @@ export function PlanCard({
   note: string;
   badge?: string;
 }) {
+  const { amount, period } = splitPrice(price);
+
   return (
     <Pressable
       onPress={onPress}
-      style={[styles.card, on ? styles.on : styles.off]}
+      accessibilityRole="radio"
+      accessibilityState={{ selected: on, checked: on }}
+      accessibilityLabel={`${title} plan, ${price}. ${note}${badge ? ` ${badge}.` : ''}`}
+      style={({ pressed }) => [
+        styles.card,
+        on ? styles.on : styles.off,
+        pressed && { opacity: 0.85 },
+      ]}
     >
-      <View style={styles.radio}>
-        {on ? <View style={styles.radioFill} /> : null}
+      <View style={[styles.radio, on && styles.radioOn]}>
+        {on ? <Ionicons name="checkmark" size={15} color={colors.white} /> : null}
       </View>
       <View style={styles.copy}>
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.note}>{note}</Text>
       </View>
-      <Text style={styles.price}>{price}</Text>
+      <View style={styles.priceCol}>
+        <Text style={styles.price}>{amount}</Text>
+        {period ? <Text style={styles.period}>{period}</Text> : null}
+      </View>
       {badge ? (
         <View style={styles.badge}>
-          <Text style={styles.badgeText}>{badge}</Text>
+          <Text style={styles.badgeText}>{badge.toUpperCase()}</Text>
         </View>
       ) : null}
     </Pressable>
@@ -43,46 +62,56 @@ export function PlanCard({
 const styles = StyleSheet.create({
   card: {
     position: 'relative',
-    borderRadius: 18,
-    backgroundColor: colors.white,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
+    borderRadius: 20,
+    paddingVertical: 13,
+    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+    borderWidth: 2,
   },
-  on: { borderWidth: 2.5, borderColor: colors.ink },
-  off: { borderWidth: 1.5, borderColor: colors.line },
+  on: { borderColor: colors.ink, backgroundColor: colors.white },
+  off: { borderColor: colors.line, backgroundColor: colors.white },
   radio: {
-    width: 22,
-    height: 22,
+    width: 24,
+    height: 24,
     borderRadius: 99,
     borderWidth: 2,
-    borderColor: colors.ink,
+    borderColor: '#cfc9bc',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  radioFill: {
-    width: 12,
-    height: 12,
-    borderRadius: 99,
-    backgroundColor: colors.ink,
+  radioOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  copy: { flex: 1, minWidth: 0 },
+  title: { fontFamily: fonts.sansBold, fontSize: 16, lineHeight: 21, color: colors.ink },
+  note: {
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 18,
+    fontFamily: fonts.sans,
+    marginTop: 1,
   },
-  copy: { flex: 1 },
-  title: { fontFamily: fonts.sansBold, fontSize: 16, color: colors.ink },
-  note: { color: colors.muted, fontSize: 13, fontFamily: fonts.sans, marginTop: 2 },
-  price: { fontFamily: fonts.sansBold, fontSize: 15, color: colors.ink },
+  priceCol: { alignItems: 'flex-end' },
+  price: { fontFamily: fonts.sansBold, fontSize: 17, lineHeight: 22, color: colors.ink },
+  period: {
+    fontFamily: fonts.sans,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: colors.muted,
+  },
   badge: {
     position: 'absolute',
     right: 14,
     top: -11,
     backgroundColor: colors.warm,
     borderRadius: 99,
-    paddingHorizontal: 9,
+    paddingHorizontal: 10,
     paddingVertical: 3,
   },
   badgeText: {
-    fontSize: 11,
+    fontSize: 10.5,
+    lineHeight: 14,
+    letterSpacing: 0.5,
     fontFamily: fonts.sansBold,
     color: colors.ink,
   },
