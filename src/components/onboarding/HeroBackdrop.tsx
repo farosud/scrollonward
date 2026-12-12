@@ -202,11 +202,11 @@ export function HeroScrims() {
       <LinearGradient
         colors={[
           'rgba(13,11,10,0)',
-          'rgba(13,11,10,0.55)',
-          'rgba(13,11,10,0.88)',
-          'rgba(13,11,10,0.97)',
+          'rgba(13,11,10,0.62)',
+          'rgba(13,11,10,0.93)',
+          'rgba(13,11,10,0.98)',
         ]}
-        locations={[0, 0.32, 0.6, 1]}
+        locations={[0, 0.28, 0.5, 1]}
         style={styles.scrimBottom}
       />
     </View>
