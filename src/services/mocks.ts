@@ -1,21 +1,36 @@
 /** Mock implementations. No network, no keys. */
 import { STRETCH, makeFeedItem } from '@/src/data/feed';
-import { match } from '@/src/data/taxonomy';
-import { dropSignal } from '@/src/domain';
+import type { Drop, DropInput } from '@/src/domain';
 
 import { mockImages } from './images';
+import { guessGoals, type GuessInput } from './intent/guess';
 import { mockSubscriptions } from './subscriptions';
 import type { AnalyticsService, ContentService, ImageGenService, IntentService, PlacesService, PurchasesService } from './types';
 
+/** What a drop gives the guesser to read. A link is read field by field: a title outweighs a slug or a handle. */
+export function guessInputFor(drop: Drop | DropInput): GuessInput {
+  switch (drop.kind) {
+    case 'link':
+      return { url: drop.url, title: drop.title, description: drop.description, author: drop.author };
+    case 'photo':
+      return { text: drop.labels.join(', ') };
+    case 'text':
+      return { text: drop.text };
+    case 'voice':
+      return { text: drop.transcript };
+  }
+}
+
+/** Chips from the pure scorer in `intent/guess.ts`. With nothing to go on it asks instead of guessing. */
 export const mockIntent: IntentService = {
   async chipsForDrop(drop) {
-    const found = match(dropSignal(drop), 3);
-    const top = found[0];
-    if (!top || top.confidence < 0.5) {
-      return { chips: found.map((m) => ({ goalId: m.goal.id, confidence: m.confidence })), band: 'low', question: 'What do you want from this?' };
-    }
-    const chips = found.filter((m) => m.score >= top.score * 0.35).map((m) => ({ goalId: m.goal.id, confidence: m.confidence }));
-    return { chips, band: top.confidence >= 0.8 ? 'high' : 'medium' };
+    const guess = guessGoals(guessInputFor(drop));
+    return {
+      chips: guess.goals.map((g) => ({ goalId: g.goalId, confidence: g.confidence })),
+      band: guess.confidence,
+      note: guess.note,
+      question: guess.confidence === 'low' ? 'What do you want from this?' : undefined,
+    };
   },
 };
 

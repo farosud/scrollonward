@@ -4,6 +4,24 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useApp } from '@/src/state/AppContext';
 import { colors, fonts } from '@/src/theme/colors';
 
+/**
+ * The brand mark on ink. No state, no clock and no storage, so it renders the
+ * same in the static web export and on the first client render. The root
+ * layout shows it until the stored state has loaded.
+ */
+export function SplashView({ hint }: { hint?: string }) {
+  return (
+    <View style={styles.screen}>
+      <View style={styles.mark}>
+        <Text style={styles.markText}>S</Text>
+      </View>
+      <Text style={styles.title}>ScrollOnward</Text>
+      <Text style={styles.sub}>Scroll toward your 2027</Text>
+      {hint ? <Text style={styles.hint}>{hint}</Text> : null}
+    </View>
+  );
+}
+
 export function Splash() {
   const app = useApp();
 
@@ -13,18 +31,14 @@ export function Splash() {
   }, [app]);
 
   return (
-    <Pressable style={styles.screen} onPress={() => app.setPhase('onboarding')}>
-      <View style={styles.mark}>
-        <Text style={styles.markText}>S</Text>
-      </View>
-      <Text style={styles.title}>ScrollOnward</Text>
-      <Text style={styles.sub}>Scroll toward your 2027</Text>
-      <Text style={styles.hint}>Clickable demo with mock data. Tap to start.</Text>
+    <Pressable style={styles.press} onPress={() => app.setPhase('onboarding')}>
+      <SplashView hint="Clickable demo with mock data. Tap to start." />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
+  press: { flex: 1 },
   screen: {
     flex: 1,
     backgroundColor: colors.ink,

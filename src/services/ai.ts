@@ -1,13 +1,21 @@
+import { byId } from '@/src/data/taxonomy';
 import type { DropKind, GoalId } from '@/src/types';
 
+import { demoPick } from './intent/demo';
+import { guessGoals, type Guess, type GuessInput } from './intent/guess';
+
 export type IntentGuess = {
+  /** Demo goal ids the board can show. Empty when the guess is not one of them, or there is no guess. */
   goalIds: GoalId[];
   confidence: 'high' | 'medium' | 'low';
   note?: string;
 };
 
+/** What the unfurl read from a link, when it could read anything. */
+export type LinkMeta = Pick<GuessInput, 'title' | 'description' | 'author' | 'handle'>;
+
 export interface AiService {
-  guessFromLink(url: string): Promise<IntentGuess>;
+  guessFromLink(url: string, meta?: LinkMeta): Promise<IntentGuess>;
   guessFromPhoto(): Promise<IntentGuess>;
   guessFromText(text: string): Promise<IntentGuess>;
   guessFromVoice(): Promise<IntentGuess>;
@@ -15,14 +23,22 @@ export interface AiService {
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * A taxonomy guess as the board can use it. A goal the demo has no art for
+ * comes back as "low, no goal" with a note that names it: never as another goal.
+ */
+export function toIntentGuess(guess: Guess): IntentGuess {
+  const pick = demoPick(guess.goals.map((g) => ({ goalId: g.goalId, weight: g.score })));
+  if (pick.unmapped && !pick.goalIds.length) {
+    return { goalIds: [], confidence: 'low', note: `Reads as “${byId(pick.unmapped)?.name}”. No demo cards for that goal yet.` };
+  }
+  return { goalIds: pick.goalIds, confidence: guess.confidence, note: guess.note };
+}
+
 export const mockAi: AiService = {
-  async guessFromLink(_url: string) {
+  async guessFromLink(url: string, meta: LinkMeta = {}) {
     await delay(900);
-    return {
-      goalIds: ['tango', 'bando'],
-      confidence: 'medium',
-      note: 'Instagram reel · mock unfurl. Real Instagram oEmbed has no caption.',
-    };
+    return toIntentGuess(guessGoals({ ...meta, url }));
   },
   async guessFromPhoto() {
     await delay(800);
@@ -34,17 +50,7 @@ export const mockAi: AiService = {
   },
   async guessFromText(text: string) {
     await delay(400);
-    const lower = text.toLowerCase();
-    if (lower.includes('run') || lower.includes('10k')) {
-      return { goalIds: ['run'], confidence: 'high' };
-    }
-    if (lower.includes('read') || lower.includes('book')) {
-      return { goalIds: ['read'], confidence: 'high' };
-    }
-    if (lower.includes('cook')) {
-      return { goalIds: ['cook'], confidence: 'high' };
-    }
-    return { goalIds: ['run'], confidence: 'medium' };
+    return toIntentGuess(guessGoals({ text }));
   },
   async guessFromVoice() {
     await delay(1800);

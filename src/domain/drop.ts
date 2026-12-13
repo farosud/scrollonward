@@ -21,6 +21,8 @@ export type LinkDrop = DropBase & {
   url: string;
   provider: LinkProvider;
   title?: string;
+  /** The caption or summary, when the source gave one. */
+  description?: string;
   author?: string;
   thumbnail?: ImageRef;
 };
