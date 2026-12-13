@@ -161,6 +161,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshSubscription]);
 
+  // The real store pushes changes by itself (a renewal, a refund, a purchase on another device).
+  // The demo store has nothing to push, so it leaves this out.
+  useEffect(() => {
+    if (!hydrated) return undefined;
+    return getServices().purchases.subscribeCustomerInfo?.((info) => {
+      if (mounted.current) applyCustomerInfo(info);
+    });
+  }, [hydrated, applyCustomerInfo]);
+
   // Debounced writes, flushed when the app goes to the background or the page closes.
   useEffect(() => {
     if (hydrated) writer.schedule(state);

@@ -36,6 +36,13 @@
           "resizeMode": "contain",
           "backgroundColor": "#141414"
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "ScrollOnward uses your photos only to make your future-you pictures, if you choose to.",
+          "cameraPermission": "ScrollOnward uses the camera only to take photos for your future-you pictures, if you choose to."
+        }
       ]
     ],
     "experiments": {

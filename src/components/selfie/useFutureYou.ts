@@ -174,6 +174,7 @@ export function useFutureYou(where: 'onboarding' | 'profile'): FutureYou {
     attempt.current = 0;
     started.current = false;
     forgetPhotos();
+    void getServices().selfie.deleteAll?.().catch(() => undefined);
     setFresh(null);
     setError(null);
     setWork('idle');

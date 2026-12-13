@@ -87,7 +87,7 @@ export function FutureYouGrid({ fy }: { fy: FutureYou }) {
         {fy.results.map((r) => (
           <View key={r.goalId} style={styles.fyTile}>
             <Image
-              source={r.image}
+              source={r.uri ? { uri: r.uri } : r.image}
               style={StyleSheet.absoluteFill}
               contentFit="cover"
               accessibilityLabel={`Future you: ${getGoal(r.goalId).title}`}
