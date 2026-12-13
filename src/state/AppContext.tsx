@@ -136,7 +136,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const mine = ++storeAnswers.current;
     let info: CustomerInfo | null = null;
     try {
-      info = await getServices().purchases.getCustomerInfo();
+      const { purchases } = getServices();
+      // A demo plan from a build older than the mock store, running or ended by mistake: the store takes it in before it answers.
+      await purchases.adoptForDemo?.(latest.current.subscription);
+      info = await purchases.getCustomerInfo();
     } catch {
       // No answer from the store: the stored copy stands, moved on by the clock.
     }
@@ -152,6 +155,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     loadState(migrate).then((loaded) => {
       if (cancelled) return;
       setState(loaded);
+      // The refresh below reads the plan from here, before the render that would have put it there.
+      latest.current = loaded;
       setHydrated(true);
       // The stored copy is on screen at once; the store then confirms or corrects it.
       void refreshSubscription();

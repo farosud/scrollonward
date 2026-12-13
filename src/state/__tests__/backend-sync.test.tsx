@@ -8,6 +8,7 @@ import React, { act, useEffect } from 'react';
 import { Text } from 'react-native';
 import { createRoot, type Root } from 'test-renderer';
 
+import { formatDay } from '@/src/domain';
 import type { BackendService } from '@/src/services/backend/service';
 import { SYNC_META_KEY, createSyncEngine } from '@/src/services/backend/sync';
 import { resetServices, setServices } from '@/src/services/registry';
@@ -171,6 +172,36 @@ describe('AppProvider and the backend', () => {
     // The tile of a goal that is gone goes with it, and that is sent as a tombstone.
     expect(app.board.map((b) => b.goalId)).toEqual(['tango', 'run']);
     expect(server.rows('pins').filter((p) => p.deleted_at).map((p) => p.goal_client_ids)).toEqual([['paris']]);
+  });
+
+  it('keeps a demo trial from an older build through the first sync and a pull from another device', async () => {
+    const phone = server.connect();
+    await saveState(sampleState());
+    setServices({ backend: backendOver(phone).backend });
+    await act(async () => root.render(tree));
+    await wait(0);
+    await act(async () => root.unmount());
+
+    // The same account on a device whose state a build before schema version 2 wrote: the trial in its old shape, nothing in the store.
+    await AsyncStorage.clear();
+    const endsAt = formatDay(new Date(Date.now() + 5 * 86_400_000).toISOString());
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, savedAt: 1, state: { ...sampleState(), subscription: { kind: 'trial', plan: 'annual', endsAt } } }));
+    const tablet = backendOver(server.connect(phone.auth.user()));
+    setServices({ backend: tablet.backend });
+    root = createRoot();
+    await act(async () => root.render(tree));
+    await wait(0);
+    expect(app.subscription).toMatchObject({ status: 'trial', planId: 'annual' });
+
+    server.touch('profiles', () => true, { city: 'Salta', client_updated_at: new Date(Date.now() + 60_000).toISOString() });
+    await act(async () => tablet.backend.sync());
+    expect(app.city).toBe('Salta');
+    await act(async () => app.refreshSubscription());
+    await wait(1800);
+
+    const { subscription } = await stored();
+    if (subscription.status !== 'trial') throw new Error(`Expected a trial, got ${subscription.status}.`);
+    expect(formatDay(subscription.trialEndsAt)).toBe(endsAt);
   });
 
   it('reset demo clears the app state and the sync notes, and signs out', async () => {

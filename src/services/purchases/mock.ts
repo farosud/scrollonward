@@ -9,6 +9,11 @@
  * renewal (`resolveSubscription`), the way an auto renewing subscription does.
  * Nothing here ever expires on its own.
  *
+ * Builds before this store kept the demo purchase in the app's own state and
+ * wrote nothing here. `adoptForDemo` takes such a plan into the account the
+ * first time the app asks, so the store and the app agree from then on. That
+ * includes a plan the first build with this store ended by mistake.
+ *
  * Scenarios (EXPO_PUBLIC_PURCHASES_MOCK, read by the registry):
  *   ok          the default: purchases and restores work
  *   restorable  the account already owns an annual plan that this install has
@@ -18,7 +23,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { activate, isEntitled, isSubscriptionState, resolveSubscription, startTrial, type SubscriptionState } from '@/src/domain/subscription';
+import { activate, addDays, isEntitled, isSubscriptionState, planPeriodDays, resolveSubscription, startTrial, type SubscriptionState } from '@/src/domain/subscription';
 
 import { customerInfoFromSubscription } from './entitlement';
 import { PRODUCTS, offeringsFor, planIdOfPackage } from './prices';
@@ -144,6 +149,23 @@ export function createMockPurchases(options: MockPurchasesOptions = {}): Purchas
 
     async getCustomerInfo() {
       return infoOf(await read());
+    },
+
+    async adoptForDemo(held) {
+      if (held.status === 'none') return;
+      // This store never lapses a plan and always keeps a record of one it holds, so "expired" with no
+      // record is a demo plan that a build ended by mistake on its first start: it comes back as the paid plan.
+      const state: SubscriptionState =
+        held.status === 'expired'
+          ? { status: 'active', planId: held.planId, startedAt: held.expiredAt, renewsAt: addDays(Date.parse(held.expiredAt), planPeriodDays(held.planId)) }
+          : held;
+      try {
+        // Anything stored is the account's own word, and it wins.
+        if ((await storage.getItem(MOCK_STORE_KEY)) !== null) return;
+        await write({ version: 1, owned: { productIdentifier: PRODUCTS[held.planId].productId, state }, synced: true });
+      } catch {
+        // Not adopted: the account answers as it would have.
+      }
     },
 
     async resetForDemo() {
