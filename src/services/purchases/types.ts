@@ -122,6 +122,14 @@ export interface PurchasesService {
   restorePurchases(): Promise<CustomerInfo>;
   /** Cheap and offline: the last known customer info. */
   getCustomerInfo(): Promise<CustomerInfo>;
+  /**
+   * Calls `listener` whenever the store reports new customer info (a renewal, a refund, a purchase on
+   * another device). Returns the unsubscribe. Real store only: the mock never changes by itself.
+   */
+  subscribeCustomerInfo?(listener: (info: CustomerInfo) => void): () => void;
+  /** Real store only: ties purchases to our own user id (the Supabase user), so the server and the store agree on who paid. */
+  logIn?(userId: string): Promise<CustomerInfo>;
+  logOut?(): Promise<CustomerInfo>;
   /** Demo only: forgets what the mock store holds. A real store cannot, and leaves this out. */
   resetForDemo?(): Promise<void>;
 }

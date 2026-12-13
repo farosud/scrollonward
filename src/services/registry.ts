@@ -15,7 +15,10 @@ import { createBackendService } from './backend/service';
 import { createIntentService } from './intent/service';
 import { mockContent, mockPlaces } from './mocks';
 import { createMockPurchases, parsePurchasesScenario } from './purchases/mock';
-import { createMockSelfie, parseSelfieScenario } from './selfie/mock';
+import { currentRuntime, loadPurchasesSdk } from './purchases/sdk';
+import { selectPurchases } from './purchases/select';
+import { parseSelfieScenario } from './selfie/mock';
+import { createSelfieService, selfieRemoteEnabled } from './selfie/select';
 import { getSupabase } from './supabase/client';
 import type { Services } from './types';
 import { createUnfurlService, mockUnfurl } from './unfurl/service';
@@ -48,14 +51,34 @@ export function createDefaultServices(): Services {
     content: engine.content,
     places: engine.places,
     // A simulated camera and the bundled future-you art. EXPO_PUBLIC_SELFIE_MOCK = ok | flaky | no_face | slow.
-    // The real adapter (an image API behind an Edge Function) is described in selfie/types.ts.
-    selfie: createMockSelfie({ scenario: parseSelfieScenario(process.env.EXPO_PUBLIC_SELFIE_MOCK) }),
-    // The mock store. EXPO_PUBLIC_PURCHASES_MOCK = ok | restorable | cancel | error.
-    // RevenueCat goes here, and only once BOTH exist: the native SDK (a dev build with
-    // react-native-purchases, configured at startup) and EXPO_PUBLIC_REVENUECAT_API_KEY:
-    //   purchases: process.env.EXPO_PUBLIC_REVENUECAT_API_KEY ? createRevenueCatPurchases(Purchases) : createMockPurchases(...)
-    // See purchases/revenuecat.ts. Until then a key on its own changes nothing.
-    purchases: createMockPurchases({ scenario: parsePurchasesScenario(process.env.EXPO_PUBLIC_PURCHASES_MOCK) }),
+    // EXPO_PUBLIC_SELFIE_REMOTE=1 (with the Supabase env) uses the `selfie` Edge Function and a private bucket
+    // instead; it falls back to the mock on its own when the function is off. The provider key is a secret of
+    // the function, never here. See selfie/types.ts.
+    selfie: createSelfieService({
+      remote: selfieRemoteEnabled(process.env.EXPO_PUBLIC_SELFIE_REMOTE),
+      scenario: parseSelfieScenario(process.env.EXPO_PUBLIC_SELFIE_MOCK),
+      client: getSupabase,
+    }),
+    // RevenueCat when a public SDK key is set and the runtime can run it (a development build on
+    // iOS and Android, or the browser); otherwise the demo store, quietly (Expo Go, no key, a bad key).
+    // EXPO_PUBLIC_PURCHASES_MOCK = ok | restorable | cancel | error forces the demo store and picks its scenario.
+    // The keys are public SDK keys, read here (each variable by its full name, so the bundler can inline it).
+    purchases: selectPurchases({
+      env: {
+        mock: process.env.EXPO_PUBLIC_PURCHASES_MOCK,
+        apiKey: process.env.EXPO_PUBLIC_REVENUECAT_API_KEY,
+        iosKey: process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY,
+        androidKey: process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY,
+        webKey: process.env.EXPO_PUBLIC_REVENUECAT_WEB_API_KEY,
+        expoGo: process.env.EXPO_PUBLIC_REVENUECAT_EXPO_GO,
+      },
+      runtime: currentRuntime(),
+      loadSdk: loadPurchasesSdk,
+      createMock: () => createMockPurchases({ scenario: parsePurchasesScenario(process.env.EXPO_PUBLIC_PURCHASES_MOCK) }),
+      warn: (message) => {
+        if (__DEV__) console.warn(`[purchases] ${message}`);
+      },
+    }).service,
     // EXPO_PUBLIC_ANALYTICS = console | off. Unset: console lines in development, nothing in a production build.
     // PostHog goes here the same way: createPostHogAnalytics(client), see analytics/posthog.ts.
     analytics: createAnalytics(process.env.EXPO_PUBLIC_ANALYTICS, __DEV__),

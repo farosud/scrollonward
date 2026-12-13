@@ -71,7 +71,7 @@ export type AnalyticsEvents = Catalogue<{
   selfie_started: NoProps;
   selfie_photo_added: { source: 'camera' | 'library' };
   selfie_generated: { goal_count: number; attempt: number; duration_ms: number };
-  selfie_failed: { code: 'no_face' | 'too_few_photos' | 'moderation' | 'network' | 'unknown'; attempt: number };
+  selfie_failed: { code: 'no_face' | 'too_few_photos' | 'moderation' | 'rate_limited' | 'network' | 'unknown'; attempt: number };
   selfie_skipped: { where: SelfieWhere };
   selfie_deleted: NoProps;
 }>;

@@ -15,3 +15,11 @@ delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 delete process.env.EXPO_PUBLIC_PURCHASES_MOCK;
 delete process.env.EXPO_PUBLIC_SELFIE_MOCK;
 process.env.EXPO_PUBLIC_ANALYTICS = 'off';
+
+// No real RevenueCat in tests, whatever keys the shell has: the registry gives the demo store.
+delete process.env.EXPO_PUBLIC_REVENUECAT_API_KEY;
+delete process.env.EXPO_PUBLIC_REVENUECAT_IOS_API_KEY;
+delete process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_API_KEY;
+delete process.env.EXPO_PUBLIC_REVENUECAT_WEB_API_KEY;
+delete process.env.EXPO_PUBLIC_REVENUECAT_EXPO_GO;
+delete process.env.EXPO_PUBLIC_SELFIE_REMOTE;

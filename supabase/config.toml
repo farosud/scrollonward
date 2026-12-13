@@ -1,2 +1,5 @@
 [functions.ai]
 verify_jwt = true
+
+[functions.selfie]
+verify_jwt = true

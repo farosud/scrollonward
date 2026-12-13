@@ -159,7 +159,7 @@ describe('delays', () => {
 
 describe('SelfieError', () => {
   it('has a calm message for every code, and says which can be retried', () => {
-    const retryable = { no_face: false, too_few_photos: false, moderation: false, network: true, unknown: true } as const;
+    const retryable = { no_face: false, too_few_photos: false, moderation: false, rate_limited: true, network: true, unknown: true } as const;
     for (const code of Object.keys(SELFIE_MESSAGES) as (keyof typeof SELFIE_MESSAGES)[]) {
       const error = new SelfieError(code);
       expect(error).toBeInstanceOf(SelfieError);

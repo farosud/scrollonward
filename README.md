@@ -2,7 +2,7 @@
 
 AI vision board app for 2027. Drop links, photos, text or voice onto a Pinterest-style board, confirm AI-guessed goals, then scroll an endless full-screen feed of lessons, tips, nearby schools and events tied to those goals.
 
-This repo is a **clickable Expo demo** with mock data (no RevenueCat, no store purchases). AI is off by default: goals are guessed on the device and the copy is mock copy, until you [enable AI](#enabling-ai-gemini-flash).
+This repo is a **clickable Expo demo** with mock data (a demo store, no real purchases; [RevenueCat and an image-generation function are written and switch on with keys](docs/revenuecat-setup.md)). AI is off by default: goals are guessed on the device and the copy is mock copy, until you [enable AI](#enabling-ai-gemini-flash).
 
 ## Requirements
 
@@ -105,7 +105,7 @@ To turn AI off again, remove `EXPO_PUBLIC_AI_ENABLED`. The model is pinned to `g
 
 ## Stack
 
-Expo SDK 58, Expo Router, TypeScript, Newsreader + Inter fonts. Mock subscriptions and image services live behind small typed interfaces under `src/services/` for a later RevenueCat and real API swap. The AI service (`src/services/ai/`) is Gemini Flash through a Supabase Edge Function when enabled, and a local guesser with mock copy otherwise.
+Expo SDK 58, Expo Router, TypeScript, Newsreader + Inter fonts. Mock subscriptions and image services live behind small typed interfaces under `src/services/` (RevenueCat and the `selfie` Edge Function plug in when their keys and flags are set; see `docs/revenuecat-setup.md` and `supabase/functions/selfie/README.md`). The AI service (`src/services/ai/`) is Gemini Flash through a Supabase Edge Function when enabled, and a local guesser with mock copy otherwise.
 
 ## Photo credits
 

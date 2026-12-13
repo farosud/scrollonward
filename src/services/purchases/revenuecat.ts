@@ -1,31 +1,18 @@
 /**
- * RevenueCat behind `PurchasesService`. NOT wired in: the registry uses the
- * mock store until the SDK and a key exist. This file does not import the SDK;
- * it takes the SDK's `Purchases` object as an argument and only knows its shape.
+ * RevenueCat behind `PurchasesService`. `createRevenueCatPurchases(sdk)` takes the
+ * SDK's `Purchases` object as an argument and only knows its shape, so this file
+ * imports no SDK and runs in tests over a fake. `sdk.ts` loads the real
+ * `react-native-purchases` (lazily, behind a guard) and `select.ts` decides when
+ * it is used: only with a valid public SDK key AND a runtime that can run it. In
+ * Expo Go, with no key, with a key of the wrong kind, or when the SDK is missing or
+ * fails to start, the app keeps the demo store. See docs/revenuecat-setup.md.
  *
- * To plug the real store in:
- *   1. Make a development build (`npx expo install react-native-purchases`,
- *      then `eas build --profile development`). Expo Go cannot run the native
- *      SDK: real purchases need a dev build, and without one only RevenueCat's
- *      own preview / Test Store mode works (see their Expo docs before relying
- *      on it). Until then the mock store in `mock.ts` is what the app uses.
- *   2. In the RevenueCat dashboard: create the entitlement "pro"
- *      (`ENTITLEMENT_ID`; the app calls it Plus), attach the annual and monthly
- *      products to it, put them in the current offering as the `$rc_annual` and
- *      `$rc_monthly` packages, and add an offering "winback" with one package
- *      `winback_annual` for the softer annual offer. Trial lengths and prices
- *      are set in App Store Connect and Google Play, per storefront.
- *   3. At startup, before the first screen, with the public SDK key:
- *        import Purchases from 'react-native-purchases';
- *        Purchases.configure({ apiKey: process.env.EXPO_PUBLIC_REVENUECAT_API_KEY });
- *      (The public SDK key is made to ship in the app. Never the secret `sk_` key.)
- *   4. In `createDefaultServices()` (src/services/registry.ts), when the key is
- *      set, return `createRevenueCatPurchases(Purchases)` as `purchases`.
- *   5. When the app has accounts, call `Purchases.logIn(userId)` after sign in
- *      so the server's `subscription_status` row and the store agree on who paid.
+ * One SDK covers every platform: iOS and Android use the native module (a
+ * development build), and on web `react-native-purchases` runs RevenueCat's web SDK
+ * (Web Billing, `rcb_` key) in its browser mode, so there is no second adapter.
  *
- * Error codes below are RevenueCat's `PURCHASES_ERROR_CODE` values: check them
- * against the installed SDK version when wiring this in.
+ * Error codes below are RevenueCat's `PURCHASES_ERROR_CODE` values, checked against
+ * react-native-purchases 12.
  */
 import type { Region } from '@/src/types';
 
@@ -61,6 +48,8 @@ export type RcProduct = {
   introPrice?: RcIntroPrice | null;
   /** ISO 8601: "P1Y", "P1M", "P1W". */
   subscriptionPeriod?: string | null;
+  /** Google Play keeps a free trial on the default subscription option rather than in `introPrice`. */
+  defaultOption?: { freePhase?: { billingPeriod?: { unit?: string; value?: number } | null } | null } | null;
 };
 
 export type RcPackage = {
@@ -99,12 +88,16 @@ export type RcCustomerInfo = {
   requestDate: string;
 };
 
-/** The four calls the app needs, as the SDK's `Purchases` object has them. */
+/** The calls the app needs, as the SDK's `Purchases` object has them. */
 export interface PurchasesSdkLike {
   getOfferings(): Promise<RcOfferings>;
   purchasePackage(pkg: RcPackage): Promise<{ customerInfo: RcCustomerInfo }>;
   restorePurchases(): Promise<RcCustomerInfo>;
   getCustomerInfo(): Promise<RcCustomerInfo>;
+  addCustomerInfoUpdateListener?(listener: (info: RcCustomerInfo) => void): unknown;
+  removeCustomerInfoUpdateListener?(listener: (info: RcCustomerInfo) => void): unknown;
+  logIn?(appUserID: string): Promise<{ customerInfo: RcCustomerInfo }>;
+  logOut?(): Promise<RcCustomerInfo>;
 }
 
 // ---------------------------------------------------------------------------
@@ -127,14 +120,20 @@ function packageTypeOf(type: string): PackageType {
 export function mapProduct(product: RcProduct, packageType: PackageType): Product {
   const intro = product.introPrice;
   // Only a free intro period is a trial here. A discounted first period is left out rather than called free.
-  const trialDays = intro && intro.price === 0 ? (UNIT_DAYS[intro.periodUnit] ?? 0) * intro.periodNumberOfUnits : 0;
+  let trialDays = intro && intro.price === 0 ? (UNIT_DAYS[intro.periodUnit] ?? 0) * intro.periodNumberOfUnits : 0;
+  let trialPrice = intro?.priceString ?? 'Free';
+  if (!trialDays) {
+    const free = product.defaultOption?.freePhase?.billingPeriod;
+    trialDays = (UNIT_DAYS[String(free?.unit ?? '').toUpperCase()] ?? 0) * (free?.value ?? 0);
+    trialPrice = 'Free';
+  }
   return {
     identifier: product.identifier,
     title: product.title,
     price: product.price,
     priceString: product.priceString,
     currencyCode: product.currencyCode,
-    introPrice: intro && trialDays > 0 ? { periodDays: trialDays, priceString: intro.priceString } : null,
+    introPrice: trialDays > 0 ? { periodDays: trialDays, priceString: trialPrice } : null,
     periodDays: periodDaysOf(product.subscriptionPeriod) || (packageType === 'MONTHLY' ? 30 : 365),
   };
 }
@@ -200,12 +199,24 @@ const ERROR_CODES: Record<string, PurchasesErrorCode> = {
   STORE_PROBLEM_ERROR: 'store_problem',
   '3': 'store_problem',
   PURCHASE_NOT_ALLOWED_ERROR: 'store_problem',
+  '4': 'store_problem',
+  PURCHASE_INVALID_ERROR: 'store_problem',
   '5': 'store_problem',
   PRODUCT_NOT_AVAILABLE_FOR_PURCHASE_ERROR: 'store_problem',
   '6': 'already_purchased',
   PRODUCT_ALREADY_PURCHASED_ERROR: 'already_purchased',
+  '7': 'store_problem',
+  RECEIPT_ALREADY_IN_USE_ERROR: 'store_problem',
   '10': 'network',
   NETWORK_ERROR: 'network',
+  '13': 'store_problem',
+  RECEIPT_IN_USE_BY_OTHER_SUBSCRIBER_ERROR: 'store_problem',
+  '20': 'store_problem',
+  PAYMENT_PENDING_ERROR: 'store_problem',
+  '32': 'network',
+  PRODUCT_REQUEST_TIMED_OUT_ERROR: 'network',
+  '33': 'network',
+  API_ENDPOINT_BLOCKED: 'network',
   '35': 'network',
   OFFLINE_CONNECTION_ERROR: 'network',
 };
@@ -272,6 +283,29 @@ export function createRevenueCatPurchases(sdk: PurchasesSdkLike, opts: { onError
 
     getCustomerInfo() {
       return run(async () => mapCustomerInfo(await sdk.getCustomerInfo()));
+    },
+
+    subscribeCustomerInfo(listener) {
+      if (!sdk.addCustomerInfoUpdateListener) return () => undefined;
+      const wrapped = (info: RcCustomerInfo) => {
+        try {
+          listener(mapCustomerInfo(info));
+        } catch {
+          // A listener that throws must not break the SDK's own callback.
+        }
+      };
+      sdk.addCustomerInfoUpdateListener(wrapped);
+      return () => void sdk.removeCustomerInfoUpdateListener?.(wrapped);
+    },
+
+    async logIn(userId) {
+      if (!sdk.logIn) return mapCustomerInfo(await sdk.getCustomerInfo());
+      return run(async () => mapCustomerInfo((await sdk.logIn!(userId)).customerInfo));
+    },
+
+    async logOut() {
+      if (!sdk.logOut) return mapCustomerInfo(await sdk.getCustomerInfo());
+      return run(async () => mapCustomerInfo(await sdk.logOut!()));
     },
   };
 }
