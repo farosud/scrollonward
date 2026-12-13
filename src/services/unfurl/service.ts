@@ -1,20 +1,27 @@
-/** Link unfurling: oEmbed, then OpenGraph, then a plain card. Never throws. */
+/**
+ * Link unfurling: oEmbed where there is one, the page's OpenGraph tags where
+ * we are allowed to read them, and otherwise a clean card made from the URL
+ * alone. Never throws and always returns something worth showing.
+ */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { UnfurlService } from '../types';
-import { normalizeUrl, oEmbedEndpoint, parseOEmbed, parseOpenGraph, plainCard, type NormalizedUrl, type Unfurled } from './parse';
+import { normalizeUrl, noteCard, oEmbedEndpoint, parseOEmbed, parseOpenGraph, plainCard, type NormalizedUrl, type Unfurled } from './parse';
 
 export const SAMPLE_LINK = 'https://www.instagram.com/reel/C9tAnGo2027/';
 
-/** The offline unfurl: a demo fixture for the sample reel, a plain card for anything else. */
+/**
+ * The offline unfurl: a demo fixture for the sample reel (source "mock"), and
+ * for anything else the clean card the URL alone gives (source "fallback").
+ */
 export const mockUnfurl: UnfurlService = {
   async unfurl(url) {
     const n = normalizeUrl(url);
-    if (!n) return { url, provider: 'article', title: url, source: 'mock' };
+    if (!n) return noteCard(url);
     if (n.url === SAMPLE_LINK) {
-      return { ...plainCard(n), title: 'Couple dancing tango at a milonga, live bandoneon', source: 'mock' };
+      return { ...plainCard(n), title: 'Couple dancing tango at a milonga, live bandoneon', quality: 'rich', source: 'mock' };
     }
-    return { ...plainCard(n), source: 'mock' };
+    return plainCard(n);
   },
 };
 
@@ -26,12 +33,19 @@ export type UnfurlOptions = {
   timeoutMs?: number;
   ttlMs?: number;
   now?: () => number;
-  /** Providers never fetched (Instagram on web: its pages do not allow CORS). */
+  /** Providers never fetched, whatever the platform. */
   skip?: string[];
+  /**
+   * True in a browser. Only oEmbed endpoints that send CORS headers are called
+   * (YouTube, TikTok, Vimeo, Spotify); pages are never fetched, because
+   * Instagram, Facebook, X and nearly every article site block the read.
+   */
+  corsLimited?: boolean;
   storage?: Pick<typeof AsyncStorage, 'getItem' | 'setItem'> | null;
 };
 
-export const UNFURL_CACHE_PREFIX = 'scrollonward:unfurl:v1:';
+/** v2: cards gained platform, kind, domain and quality. Older entries are simply never read. */
+export const UNFURL_CACHE_PREFIX = 'scrollonward:unfurl:v2:';
 
 export function createUnfurlService(opts: UnfurlOptions = {}): UnfurlService {
   const {
@@ -40,6 +54,7 @@ export function createUnfurlService(opts: UnfurlOptions = {}): UnfurlService {
     ttlMs = 24 * 3600_000,
     now = Date.now,
     skip = [],
+    corsLimited = false,
     storage = AsyncStorage,
   } = opts;
   const memory = new Map<string, CacheEntry>();
@@ -58,17 +73,22 @@ export function createUnfurlService(opts: UnfurlOptions = {}): UnfurlService {
     }
   }
 
-  async function read(n: NormalizedUrl): Promise<Unfurled | null> {
-    if (skip.includes(n.provider)) return null;
+  /** Null when there is nothing to fetch, or nothing we may fetch from here. */
+  function plan(n: NormalizedUrl): (() => Promise<Unfurled | null>) | null {
+    if (skip.includes(n.provider) || n.url === SAMPLE_LINK) return null;
     const endpoint = oEmbedEndpoint(n);
-    if (endpoint) return parseOEmbed(await (await get(endpoint)).json(), n);
-    return parseOpenGraph(await (await get(n.url)).text(), n);
+    if (endpoint) return async () => parseOEmbed(await (await get(endpoint)).json(), n);
+    if (corsLimited) return null;
+    return async () => parseOpenGraph(await (await get(n.url)).text(), n);
   }
 
   return {
     async unfurl(url) {
       const n = normalizeUrl(url);
       if (!n) return fallback.unfurl(url);
+      const read = plan(n);
+      // Known to be unreadable from here: no request, no console noise, straight to the clean card.
+      if (!read) return fallback.unfurl(n.url).then((card) => withHints(card, n));
       const hit = fresh(memory.get(n.url));
       if (hit) return hit;
       const key = UNFURL_CACHE_PREFIX + n.url;
@@ -82,8 +102,9 @@ export function createUnfurlService(opts: UnfurlOptions = {}): UnfurlService {
         // A broken cache entry is just a miss.
       }
       try {
-        const value = await read(n);
-        if (value) {
+        const value = await read();
+        // Only real previews are cached: a URL-only card costs nothing to rebuild.
+        if (value && value.quality === 'rich') {
           const entry = { at: now(), value };
           memory.set(n.url, entry);
           storage?.setItem(key, JSON.stringify(entry)).catch(() => undefined);
@@ -92,7 +113,15 @@ export function createUnfurlService(opts: UnfurlOptions = {}): UnfurlService {
       } catch {
         // Network error, timeout, CORS on web, bad JSON: fall through to the fallback.
       }
-      return fallback.unfurl(n.url);
+      return fallback.unfurl(n.url).then((card) => withHints(card, n));
     },
   };
+}
+
+/**
+ * The canonical URL drops things the pasted one said, like the account in
+ * instagram.com/<user>/reel/<id>. A URL-only card is rebuilt from what was pasted.
+ */
+function withHints(card: Unfurled, n: NormalizedUrl): Unfurled {
+  return card.quality === 'fallback' ? { ...plainCard(n), source: card.source } : card;
 }
