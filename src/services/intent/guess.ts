@@ -11,6 +11,10 @@
  *   more than a lone word, a word from the goal's name more than a keyword;
  * - where the words came from matters: title and free text 1.0, description
  *   0.75, hashtag 0.7, URL slug 0.65, account name 0.55, handle 0.5, site name 0.35;
+ * - a place name is where, not what: "tango in Mendoza" is tango. A city, region
+ *   or country speaks for a travel or outdoors goal only when nothing else is
+ *   going on ("Mendoza", "a week in Paris") or the text is headed there
+ *   ("visit Buenos Aires", "learn French before Paris");
  * - platforms (YouTube, TikTok, Instagram...) say nothing; a few sites carry a
  *   prior (Strava: running or cycling) that helps but never decides alone;
  * - confidence comes from the top score, the kind of evidence and the margin
@@ -132,6 +136,30 @@ const AMBIGUOUS_WORDS = list(`
 /** Words that turn the next thing into a setting: "tango in Buenos Aires", "yoga en Bali". */
 const LOCATIVE = new Set(['in', 'en', 'at', 'near', 'around', 'from', 'desde', 'cerca']);
 
+/**
+ * The cities, regions and countries in the taxonomy's names and keywords. A place is matched as it is
+ * written ("france", never "francés", which is the language), and on its own it is a setting, not a goal.
+ * Landmarks (the Eiffel tower, the Obelisco) are not listed: seeing one is a reason to go.
+ */
+const PLACES = `
+  mendoza, aconcagua, andes, buenos aires, san telmo, la boca, patagonia, bariloche, el chalten, torres del paine,
+  iguazu, machu picchu, cusco, rio de janeiro, copacabana, brazil, brasil, mexico, cdmx, oaxaca, cancun, sudamerica,
+  paris, france, francia, new york, nueva york, nyc, manhattan, tokyo, tokio, japan, japon, corea, rome, roma, italy,
+  italia, london, londres, barcelona, alemania, greece, grecia, santorini, iceland, islandia, thailand, tailandia,
+  bangkok, morocco, marruecos, marrakech, europe, europa, africa, kenya
+`.split(',').map((place) => place.trim().split(/\s+/).filter((w) => !STOP.has(w)));
+const PLACE_NAMES = new Set(PLACES.map((words) => words.join(' ')));
+/** The one-word places. The stemmer folds "france" and "francés" together, so these match only themselves. */
+const PLACE_WORDS = new Set(PLACES.filter((words) => words.length === 1).flat());
+
+/** Goals you go somewhere for. A place name alone can only mean one of these. */
+const PLACE_AREAS: ReadonlySet<GoalArea> = new Set<GoalArea>(['travel', 'outdoors']);
+
+/** Words that make the next place a destination: "before Paris", "ahorrar para Japón", "viajar a Roma". */
+const TOWARD = new Set(list('to before for visit visiting a al hacia antes para visitar conocer'));
+/** Small words that may sit in between: "antes de París", "for my Paris trip". */
+const BETWEEN = new Set(list('the my de del el la mi'));
+
 const isNumber = (t: string) => /^\d+$/.test(t);
 
 /* ---------------- index ---------------- */
@@ -147,6 +175,10 @@ type Unit = {
   content: string[];
   /** A name with its verb: "learn guitar". Finding the whole of it is a phrase match. */
   lead?: string[];
+  /** Nothing but a place name: "mendoza", "buenos aires", the "Paris" of "Visit Paris". */
+  place: boolean;
+  /** Its stems that are a one-word place here: "franc" in the keyword "france", not in the name "Aprender francés". */
+  proper: Set<string>;
 };
 
 type Token = { stem: string; raw: string; stop: boolean };
@@ -181,21 +213,24 @@ function build(): Index {
   TAXONOMY.forEach((g, goal) => {
     const core = new Set<string>();
     for (const name of [g.name, g.nameEs]) {
-      const lead = read(name).filter((t) => !t.stop).map((t) => t.stem);
+      const said = read(name).filter((t) => !t.stop);
+      const lead = said.map((t) => t.stem);
       const seq = lead.filter((t) => !verbs.has(t));
       const content = seq.filter((t) => !isNumber(t));
       if (!content.length) continue;
       content.forEach((t) => core.add(t));
-      units.push({ goal, kind: 'name', seq, strict: false, content, lead: lead.length > seq.length ? lead : undefined });
+      const place = isPlace(said.filter((t) => !verbs.has(t.stem)));
+      units.push({ goal, kind: 'name', seq, strict: false, content, lead: lead.length > seq.length ? lead : undefined, place, proper: properOf(said) });
     }
     nameCore.push(core);
     for (const keyword of g.keywords) {
       const all = read(keyword);
-      const kept = all.filter((t) => !t.stop).map((t) => t.stem);
+      const said = all.filter((t) => !t.stop);
+      const kept = said.map((t) => t.stem);
       const strict = all.length > 1 && kept.length <= 1;
       const seq = strict ? all.map((t) => t.stem) : kept;
       const content = kept.filter((t) => !isNumber(t));
-      if (seq.length && content.length) units.push({ goal, kind: 'key', seq, strict, content });
+      if (seq.length && content.length) units.push({ goal, kind: 'key', seq, strict, content, place: isPlace(said), proper: properOf(said) });
     }
   });
 
@@ -225,6 +260,9 @@ function build(): Index {
 }
 
 const index = () => (cached ??= build());
+
+const isPlace = (words: Token[]) => PLACE_NAMES.has(words.map((t) => t.raw).join(' '));
+const properOf = (words: Token[]) => new Set(words.filter((t) => PLACE_WORDS.has(t.raw)).map((t) => t.stem));
 
 /** The taxonomy's light stem, plus "saving" -> "save" and "runs" -> "run" when the base is a word we know. */
 function stemWith(words: Set<string>, word: string): string {
@@ -291,6 +329,10 @@ type Hit = {
   start: number;
   end: number;
   words: string;
+  /** Only an everyday word ("club", "music"): a hint at best. */
+  alone: boolean;
+  /** A place name and nothing more: the "Mendoza" of "tango in Mendoza", not "visit Mendoza". */
+  place: boolean;
 };
 
 /** The positions where `seq` appears in order, letting up to `gap` other words sit between two of its words. */
@@ -315,28 +357,36 @@ function findRun(hay: string[], seq: string[], gap: number): number[] | null {
   return null;
 }
 
-function matchUnit(unit: Unit, all: Token[], kept: number[]): Hit | null {
-  const hit = (type: Hit['type'], at: number[], joiner = ' '): Hit => ({
-    unit, type, start: at[0], end: type === 'loose' ? at[0] : at[at.length - 1], words: at.map((i) => all[i].raw).join(joiner),
-  });
+function matchUnit(ix: Index, unit: Unit, all: Token[], kept: number[]): Hit | null {
+  const hit = (type: Hit['type'], at: number[], led = false): Hit | null => {
+    // A place is only itself, both ways: "francés" is not France, and "France" is not "francés".
+    if (!at.every((i) => PLACE_WORDS.has(all[i].raw) === unit.proper.has(all[i].stem))) return null;
+    return {
+      unit, type, start: at[0], end: type === 'loose' ? at[0] : at[at.length - 1],
+      words: at.map((i) => all[i].raw).join(type === 'loose' ? ' + ' : ' '),
+      alone: type === 'single' && unit.content.every((t) => ix.ambiguous.has(t)),
+      place: unit.place && !led,
+    };
+  };
   if (unit.strict) {
     const run = findRun(all.map((t) => t.stem), unit.seq, 0);
     return run ? hit('phrase', run) : null;
   }
   const stems = kept.map((i) => all[i].stem);
   const lead = unit.lead ? findRun(stems, unit.lead, 1) : null;
-  if (lead) return hit('phrase', lead.map((i) => kept[i]));
+  if (lead) return hit('phrase', lead.map((i) => kept[i]), true);
   const run = findRun(stems, unit.seq, 1);
   if (run) return hit(unit.seq.length > 1 ? 'phrase' : 'single', run.map((i) => kept[i]));
   if (unit.seq.length < 2) return null;
   const at = unit.seq.map((t) => stems.indexOf(t));
   if (at.some((i) => i < 0)) return null;
-  return hit('loose', at.map((i) => kept[i]).sort((x, y) => x - y), ' + ');
+  return hit('loose', at.map((i) => kept[i]).sort((x, y) => x - y));
 }
 
 type Evidence = { credit: number; tokens: string[]; source: Source | 'prior'; why: string; named: boolean };
 
-function readSignal(ix: Index, source: Source, text: string, into: Map<number, Evidence[]>): void {
+/** Every name and keyword found in one signal. */
+function readSignal(ix: Index, source: Source, text: string): { all: Token[]; hits: Hit[] } {
   const loose = source === 'handle' || source === 'author' || source === 'host' || source === 'tag';
   const all = tokenize(ix, text, loose);
   const kept = all.flatMap((t, i) => (t.stop ? [] : [i]));
@@ -344,12 +394,28 @@ function readSignal(ix: Index, source: Source, text: string, into: Map<number, E
   for (const t of all) for (const u of ix.byStem.get(t.stem) ?? []) candidates.add(u);
   const hits: Hit[] = [];
   for (const u of candidates) {
-    const hit = matchUnit(u, all, kept);
+    const hit = matchUnit(ix, u, all, kept);
     if (hit) hits.push(hit);
   }
-  if (!hits.length) return;
+  return { all, hits };
+}
 
-  // What is mentioned first counts most. Overlapping hits are one mention.
+/** "before Paris", "viajar a la Patagonia": the place in this hit is where the text is headed. */
+function headedTo(all: Token[], hit: Hit): boolean {
+  let i = hit.start - 1;
+  while (i >= 0 && BETWEEN.has(all[i].raw)) i--;
+  if (i < 0 || !TOWARD.has(all[i].raw)) return false;
+  // "a" is also the English article: "a Mendoza running club" is a club, not a trip.
+  const next = all[hit.end + 1];
+  return all[i].raw !== 'a' || !next || next.stop || isNumber(next.raw);
+}
+
+/** What the hits of one signal are worth, goal by goal. */
+function scoreSignal(ix: Index, source: Source, all: Token[], hits: Hit[], counts: (hit: Hit) => boolean): Map<number, Evidence[]> {
+  const into = new Map<number, Evidence[]>();
+
+  // What is mentioned first counts most. Overlapping hits are one mention. A place left out as the
+  // setting is still a mention, so the words after it are worth what they always were.
   const spans = [...hits].sort((a, b) => a.start - b.start || b.end - a.end);
   const mention = new Map<Hit, number>();
   let rank = -1;
@@ -361,11 +427,12 @@ function readSignal(ix: Index, source: Source, text: string, into: Map<number, E
   }
 
   for (const h of hits) {
+    if (!counts(h)) continue;
     const { unit } = h;
     const goal = TAXONOMY[unit.goal];
     const rare = Math.max(...unit.content.map((t) => ix.idf.get(t) ?? 0));
     const inName = unit.kind === 'name' || unit.content.some((t) => ix.nameCore[unit.goal].has(t));
-    const alone = h.type === 'single' && unit.content.every((t) => ix.ambiguous.has(t));
+    const { alone } = h;
     const setting = goal.area === 'travel' && mention.get(h)! > 0 && h.start > 0 && LOCATIVE.has(all[h.start - 1].raw);
     const credit =
       SOURCE_WEIGHT[source] * rare *
@@ -377,6 +444,7 @@ function readSignal(ix: Index, source: Source, text: string, into: Map<number, E
     const named = h.type !== 'single' || (inName && !alone);
     into.set(unit.goal, [...(into.get(unit.goal) ?? []), { credit, tokens: unit.content, source, why: `“${h.words}” in ${SOURCE_LABEL[source]}`, named }]);
   }
+  return into;
 }
 
 /** Several hits for one goal in one signal: the best counts in full, new words after it count half. */
@@ -494,12 +562,23 @@ export function guessGoals(input: GuessInput): Guess {
     ['host', link && site && !site.neutral && !site.prior ? site.domain.split('.')[0] : undefined],
   ];
 
+  const read = signals.flatMap(([source, text]) => (text?.trim() ? [{ source, ...readSignal(ix, source, text) }] : []));
+
+  // A place name is where, not what. It backs a goal the other words already speak for ("hike" + "Aconcagua",
+  // "learn French" + "Paris"). Otherwise it can only mean a goal you go somewhere for, and only while nothing
+  // else is going on ("Mendoza", "a week in Paris", "solo trip Paris") or the text is headed there ("before Paris").
+  // "Something else" is an activity that is not about going places, in any signal of the drop ("running club
+  // Mendoza"). An everyday word alone ("Paris with friends") is too little to turn the place into a setting.
+  const goesPlaces = (h: Hit) => PLACE_AREAS.has(TAXONOMY[h.unit.goal].area);
+  const rest = read.flatMap((s) => s.hits.filter((h) => !h.place));
+  const spoken = new Set(rest.map((h) => h.unit.goal));
+  const busy = rest.some((h) => !h.alone && !goesPlaces(h));
+  const stays = (h: Hit, all: Token[]) => !h.place || spoken.has(h.unit.goal) || (goesPlaces(h) && (!busy || headedTo(all, h)));
+
   // goal -> its score in each signal
   const perGoal = new Map<number, { score: number; used: Evidence[] }[]>();
-  for (const [source, text] of signals) {
-    if (!text?.trim()) continue;
-    const found = new Map<number, Evidence[]>();
-    readSignal(ix, source, text, found);
+  for (const { source, all, hits } of read) {
+    const found = scoreSignal(ix, source, all, hits, (h) => stays(h, all));
     for (const [goal, evidence] of found) perGoal.set(goal, [...(perGoal.get(goal) ?? []), combine(evidence)]);
   }
 
