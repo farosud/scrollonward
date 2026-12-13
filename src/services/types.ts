@@ -1,5 +1,5 @@
 /** The interfaces every outside service sits behind. Screens only see these. */
-import type { Drop, DropInput, FeedPage, GoalId, LifeArea, Place } from '@/src/domain';
+import type { CardType, Drop, DropInput, FeedPage, GoalId, LifeArea, Place } from '@/src/domain';
 import type { FeedItem } from '@/src/data/feed';
 import type { GoalId as DemoGoalId, PlanId, Region, SubscriptionStatus } from '@/src/types';
 
@@ -38,6 +38,8 @@ export type FeedRequest = {
   city?: string;
   /** "en" or "es". */
   locale?: string;
+  /** Only these card kinds: Explore browses one kind, or all the kinds worth browsing. */
+  only?: CardType[];
 };
 
 /** The feed, backed by the content engine (src/engine). Endless: there is always a next cursor. */

@@ -16,6 +16,7 @@ import {
 import { Btn } from '@/src/components/ui/primitives';
 import type { FeedItem } from '@/src/data/feed';
 import { getGoal } from '@/src/data/goals';
+import { placeFacts } from '@/src/domain';
 import { colors, fonts } from '@/src/theme/colors';
 
 function InfoRow({ icon, text }: { icon: IconName; text: string }) {
@@ -59,6 +60,8 @@ export function CardDetailSheet({
   const isVideo = c?.type === 'lesson' || c?.type === 'creator' || c?.type === 'adjacent';
   const isQuote = c?.type === 'tidbit';
   const steps = c?.tipDetails ? c.tipDetails.map((t) => `${t.title} ${t.detail}`) : (c?.takeaways ?? []);
+  // Distance and rating rows show only when the source gave them.
+  const facts = placeFacts(c?.place);
 
   return (
     <BottomSheet visible={!!item} onClose={onClose} flush>
@@ -118,7 +121,7 @@ export function CardDetailSheet({
             <View style={styles.helps}>
               <Text style={styles.helpsLabel}>HELPS YOUR GOAL</Text>
               <Text style={styles.helpsText}>
-                <Text style={styles.helpsStrong}>{g.title}</Text>
+                <Text style={styles.helpsStrong}>{c.goalName ?? g.title}</Text>
                 {isQuote ? '. Small facts make the goal feel closer and more yours.' : `. ${c.body}`}
               </Text>
             </View>
@@ -126,8 +129,8 @@ export function CardDetailSheet({
             {c.place ? (
               <View style={styles.block}>
                 <InfoRow icon="calendar-outline" text={`${c.place.what}, ${c.place.when}`} />
-                <InfoRow icon="location-outline" text={`${c.place.where} · ${c.place.km} km away`} />
-                <InfoRow icon="star-outline" text={`${c.place.rating} rating (demo data)`} />
+                <InfoRow icon="location-outline" text={[c.place.where, facts.distanceLong].filter(Boolean).join(' · ')} />
+                {facts.ratingLong ? <InfoRow icon="star-outline" text={facts.ratingLong} /> : null}
                 <InfoRow icon="gift-outline" text={c.place.perk} />
               </View>
             ) : null}

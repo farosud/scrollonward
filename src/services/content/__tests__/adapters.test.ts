@@ -1,4 +1,5 @@
 import { TAXONOMY } from '@/src/data/taxonomy';
+import { placeFacts, placeNearLabel } from '@/src/domain';
 
 import { createEventsAdapter, nextOccurrence } from '../adapters/events';
 import { PLACES_SEARCH_URL, createMockPlaces } from '../adapters/places';
@@ -176,8 +177,67 @@ describe('selectAdapters', () => {
     expect((call[1].headers as Record<string, string>)['X-Goog-Api-Key']).toBe('pl-key');
     expect(JSON.parse(String(call[1].body)).textQuery).toBe('tango classes in Mendoza');
 
+    expect((call[1].headers as Record<string, string>)['X-Goog-FieldMask']).toEqual(expect.stringMatching(/places\.rating.*places\.userRatingCount|places\.userRatingCount.*places\.rating/));
+    expect((call[1].headers as Record<string, string>)['X-Goog-FieldMask']).toContain('places.location');
+
     // One key only: the other source stays a mock.
     expect(selectAdapters({ EXPO_PUBLIC_YOUTUBE_API_KEY: 'k' }).map((a) => a.mode)).toEqual(['live', 'mock', 'curated', 'generated']);
+  });
+
+  it('gives live places their real rating and distance, and nothing in place of a missing one', async () => {
+    const api = {
+      places: [
+        // About 2 km south of Plaza Independencia.
+        { id: 'a', displayName: { text: 'Rated Studio' }, shortFormattedAddress: 'Av. San Martín 100', rating: 4.6, userRatingCount: 128, location: { latitude: -32.9075, longitude: -68.8458 } },
+        { id: 'b', displayName: { text: 'New Salon' }, shortFormattedAddress: 'Calle Sarmiento 20' },
+        // Values the API should never send are not shown either.
+        { id: 'c', displayName: { text: 'Odd Club' }, rating: 0, userRatingCount: 0, location: { latitude: 'x' } },
+        { id: 'd', displayName: { text: 'Unreviewed Hall' }, rating: 5, location: { latitude: -32.8895, longitude: -68.8458 } },
+      ],
+    };
+    const fetchMock = jest.fn(async () => res(api));
+    const [, places] = selectAdapters({ EXPO_PUBLIC_GOOGLE_PLACES_API_KEY: 'pl-key' }, { fetch: fetchMock as unknown as typeof fetch });
+
+    const [rated, bare, odd, unreviewed] = (await places.fetch(req('tango'))).items.map((i) => i.place!);
+    expect(rated).toMatchObject({ name: 'Rated Studio', rating: 4.6, ratingCount: 128, kmFrom: 'center', provider: 'google' });
+    expect(rated.km).toBeCloseTo(2, 1);
+    expect(placeFacts(rated)).toEqual({ distance: '2 km from the center', distanceLong: '2 km from the center', rating: '4.6 (128)', ratingLong: '4.6 rating on Google Maps, 128 reviews' });
+    expect(placeNearLabel(rated)).toBe('Near you · 2 km from the center');
+
+    for (const place of [bare, odd]) {
+      expect(place).not.toHaveProperty('km');
+      expect(place).not.toHaveProperty('rating');
+      expect(place).not.toHaveProperty('ratingCount');
+      expect(placeFacts(place)).toEqual({});
+      expect(placeNearLabel(place)).toBe('Near you');
+    }
+    // A rating with no count, at the very middle of the city.
+    expect(placeFacts(unreviewed)).toMatchObject({ rating: '5.0', ratingLong: '5.0 rating on Google Maps', distance: '0.1 km from the center' });
+
+    // No made up numbers in the card's own words.
+    const items = (await places.fetch(req('tango'))).items;
+    expect(JSON.stringify(items)).not.toMatch(/\b0 km|undefined|NaN|demo/);
+    expect(items[1].takeaways).toEqual(['Tango nearby, see opening hours', 'Calle Sarmiento 20', 'Listed on Google Maps']);
+
+    // A city typed in freely has no center to measure from: the rating shows, the distance does not.
+    const [abroad] = (await places.fetch(req('tango', { city: resolveCity('Reykjavik') }))).items.map((i) => i.place!);
+    expect(abroad.rating).toBe(4.6);
+    expect(placeFacts(abroad).distance).toBeUndefined();
+  });
+
+  it('keeps the demo distance and rating on mock places', async () => {
+    const [first] = await drain(createMockPlaces(), req('tango'));
+    expect(first.place).toMatchObject({ name: 'Studio Compás', km: 2.1, rating: 4.8 });
+    expect(first.place).not.toHaveProperty('provider');
+    expect(first.meta).toBe('Nearby · 2.1 km · 4.8 rating (demo data)');
+    expect(first.takeaways[1]).toBe('2.1 km away in Godoy Cruz, Mendoza');
+    expect(placeFacts(first.place)).toEqual({ distance: '2.1 km', distanceLong: '2.1 km away', rating: '4.8 (demo)', ratingLong: '4.8 rating (demo data)' });
+    expect(placeNearLabel(first.place)).toBe('Near you · 2.1 km');
+    for (const goal of DEMO) {
+      for (const item of await drain(createMockPlaces(), req(goal))) {
+        expect(placeFacts(item.place)).toMatchObject({ distance: expect.stringMatching(/^\d+(\.\d)? km$/), rating: expect.stringMatching(/^\d(\.\d)? \(demo\)$/) });
+      }
+    }
   });
 
   it('falls back to the mock on errors, bad status, timeouts and empty results', async () => {

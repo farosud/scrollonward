@@ -1,4 +1,5 @@
 /** The shape of what the app stores, its defaults and its migrations. */
+import { GOALS, TAXONOMY_TO_DEMO } from '@/src/data/goals';
 import { APP_PHASES, ONBOARDING_STEPS } from '@/src/domain';
 import type {
   AppPhase,
@@ -108,5 +109,24 @@ export function migrate(stored: unknown, fromVersion: number): Persisted {
   if (!APP_PHASES.includes(state.phase)) state.phase = defaults.phase;
   if (!ONBOARDING_STEPS.includes(state.onboardingStep)) state.onboardingStep = defaults.onboardingStep;
   state.languages = state.languages.filter((l) => typeof l === 'string');
+  state.goalIds = boardGoals(state.goalIds);
+  state.board = state.board.filter((b) => !!b && state.goalIds.includes(b.goalId));
   return state;
+}
+
+/**
+ * The goals a stored board may hold: the demo goals the screens can draw. These
+ * ids go straight to the feed and Explore, so a taxonomy id from another build
+ * becomes its demo goal, and anything else (a retired id, a broken entry) is
+ * dropped instead of turning into an unnamed chip or a feed about nothing.
+ */
+function boardGoals(stored: unknown[]): GoalId[] {
+  const out: GoalId[] = [];
+  for (const raw of stored) {
+    if (typeof raw !== 'string') continue;
+    const mapped = Object.prototype.hasOwnProperty.call(TAXONOMY_TO_DEMO, raw) ? TAXONOMY_TO_DEMO[raw] : undefined;
+    const id = GOALS.find((g) => g.id === raw)?.id ?? mapped;
+    if (id && !out.includes(id)) out.push(id);
+  }
+  return out;
 }

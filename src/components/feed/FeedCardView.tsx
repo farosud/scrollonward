@@ -42,6 +42,7 @@ import {
 } from '@/src/components/feed/ui';
 import { GOAL_SHORT, GOAL_TINT, stayLabel, type FeedItem } from '@/src/data/feed';
 import { getGoal } from '@/src/data/goals';
+import { placeFacts, placeNearLabel } from '@/src/domain';
 import { colors, fonts } from '@/src/theme/colors';
 
 export type FeedStats = { saved: number; planned: number; done: number };
@@ -488,11 +489,13 @@ function FeedCardViewBase({
     );
   } else if (type === 'school') {
     const p = item.place;
+    // Distance and rating show only when the source gave them (live places may have neither).
+    const facts = placeFacts(p);
     body = (
       <>
         <MiniMap
           active={active}
-          label={`Near you · ${p?.km} km`}
+          label={placeNearLabel(p)}
           style={[styles.map, { maxHeight: roomy ? 300 : 190 }, compact && { minHeight: 84 }]}
         />
         <View style={{ marginTop: 14 }}>
@@ -503,9 +506,13 @@ function FeedCardViewBase({
           {p?.what} {p?.when} · {p?.perk}
         </Text>
         <View style={styles.placeFacts}>
-          <Ionicons name="star" size={13} color={colors.warm} />
-          <Text style={styles.placeFact}>{p?.rating} (demo)</Text>
-          <Ionicons name="location-outline" size={13} color="rgba(255,255,255,0.8)" style={{ marginLeft: 8 }} />
+          {facts.rating ? (
+            <>
+              <Ionicons name="star" size={13} color={colors.warm} />
+              <Text style={[styles.placeFact, { marginRight: 8 }]}>{facts.rating}</Text>
+            </>
+          ) : null}
+          <Ionicons name="location-outline" size={13} color="rgba(255,255,255,0.8)" />
           <Text style={[styles.placeFact, { flexShrink: 1 }]} numberOfLines={1}>
             {p?.where}
           </Text>
@@ -521,7 +528,9 @@ function FeedCardViewBase({
         </View>
         {compact ? null : (
           <Text style={styles.fine}>
-            Example listing. Place data comes from a places provider, shown with its attribution.
+            {p?.provider === 'google'
+              ? 'Listing from Google Maps.'
+              : 'Example listing. Place data comes from a places provider, shown with its attribution.'}
           </Text>
         )}
       </>

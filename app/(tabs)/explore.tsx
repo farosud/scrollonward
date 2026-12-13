@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Platform,
   ScrollView,
@@ -9,6 +9,8 @@ import {
   Text,
   TextInput,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
@@ -29,20 +31,26 @@ import {
 import {
   DEFAULT_GOALS,
   EXPLORE_CATEGORIES,
+  EXPLORE_TYPES,
   GOAL_SHORT,
   GOAL_TINT,
-  makeExplorePool,
   searchText,
   type ExploreCategory,
   type FeedItem,
 } from '@/src/data/feed';
 import { GOALS, getGoal } from '@/src/data/goals';
+import { placeNearLabel } from '@/src/domain';
+import { useExploreFeed } from '@/src/engine/useExploreFeed';
 import { useApp } from '@/src/state/AppContext';
 import { colors, fonts } from '@/src/theme/colors';
 import type { GoalId } from '@/src/types';
 
 const GAP = 6;
 const MAX_WIDTH = 760;
+/** Cards asked for at a time. One round of the mosaic pattern holds 20. */
+const PAGE_SIZE = 24;
+/** How close to the bottom (px) the next page is asked for. */
+const LOAD_AHEAD = 700;
 
 const CATEGORY_ICON: Record<ExploreCategory, IconName> = {
   all: 'grid-outline',
@@ -83,7 +91,8 @@ function Tile({
 }) {
   const g = getGoal(item.goal);
   const big = size !== 'small';
-  const label = `${TYPE_META[item.type].label}: ${item.type === 'tidbit' ? item.body : item.title}. Helps ${g.title}`;
+  const goalName = item.goalName ?? g.title;
+  const label = `${TYPE_META[item.type].label}: ${item.type === 'tidbit' ? item.body : item.title}. Helps ${goalName}`;
 
   let inner: React.ReactNode;
   if (item.type === 'tidbit' || item.type === 'tip') {
@@ -104,7 +113,7 @@ function Tile({
   } else if (item.type === 'school') {
     inner = (
       <>
-        <MiniMap compact={!big} style={styles.mapTile} label={big ? `Near you · ${item.place?.km} km` : undefined} />
+        <MiniMap compact={!big} style={styles.mapTile} label={big ? placeNearLabel(item.place) : undefined} />
         <View style={styles.mapCaption}>
           <Text style={[styles.mapCaptionText, big && { fontSize: 14 }]} numberOfLines={big ? 2 : 1}>
             {item.title}
@@ -128,7 +137,7 @@ function Tile({
         <View style={styles.tileCopy}>
           {big ? (
             <View style={{ marginBottom: 8 }}>
-              <HelpsPill label={`Helps: ${g.title}`} />
+              <HelpsPill label={`Helps: ${goalName}`} />
             </View>
           ) : null}
           {item.event ? (
@@ -243,13 +252,13 @@ function FeaturedCard({
   width: number;
   onOpen: (item: FeedItem) => void;
 }) {
-  const g = getGoal(item.goal);
+  const goalName = item.goalName ?? getGoal(item.goal).title;
   const isPlace = item.type === 'school';
   return (
     <PressableScale
       onPress={() => onOpen(item)}
       scaleTo={0.97}
-      accessibilityLabel={`${item.kicker}: ${item.title}. Helps ${g.title}`}
+      accessibilityLabel={`${item.kicker}: ${item.title}. Helps ${goalName}`}
       accessibilityHint="Opens details"
       style={[styles.featured, { width }, WEB_SNAP_ITEM]}
     >
@@ -278,10 +287,26 @@ function FeaturedCard({
               : item.meta}
         </Text>
         <View style={{ marginTop: 9 }}>
-          <HelpsPill label={`Helps: ${g.title}`} />
+          <HelpsPill label={`Helps: ${goalName}`} />
         </View>
       </View>
     </PressableScale>
+  );
+}
+
+/** Stands in for the mosaic while the first page is on its way: the same grid, empty. */
+function MosaicPlaceholder({ width }: { width: number }) {
+  const u = Math.floor((width - GAP * 2) / 3);
+  return (
+    <View style={{ gap: GAP }} accessibilityRole="progressbar" accessibilityLabel="Loading cards">
+      {[0, 1].map((row) => (
+        <View key={row} style={styles.block}>
+          {[0, 1, 2].map((k) => (
+            <View key={k} style={[styles.tile, styles.tileLoading, { width: u, height: u }]} />
+          ))}
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -341,22 +366,44 @@ export default function ExploreScreen() {
   );
   const goalFilter = goal !== 'all' && !goals.includes(goal) ? 'all' : goal;
 
-  const pool = useMemo(
-    () => makeExplorePool(goalFilter === 'all' ? goals : [goalFilter]),
-    [goalFilter, goals],
-  );
+  // Cards come from the content engine through the services registry, for the goals on the
+  // user's board (or the one picked above), a page at a time. Each tab asks for its own kinds.
+  const browseGoals = useMemo(() => (goalFilter === 'all' ? goals : [goalFilter]), [goalFilter, goals]);
+  const tabTypes = EXPLORE_CATEGORIES.find((c) => c.id === category)?.types ?? [];
+  const feed = useExploreFeed({
+    goals: browseGoals,
+    only: tabTypes.length ? tabTypes : EXPLORE_TYPES,
+    // "No local cards" keeps places and events out of the mix. A tab opened on purpose still shows them.
+    local: app.localCards || category === 'places' || category === 'events',
+    city: app.city,
+    locale: app.language === 'Spanish' ? 'es' : 'en',
+    pageSize: PAGE_SIZE,
+  });
+  const pool = feed.items;
+  const firstLoad = feed.status === 'loading' && !pool.length;
+  const failed = feed.status === 'error';
 
   const q = query.trim().toLowerCase();
+  // Search narrows the cards loaded so far. "Show more" keeps looking further.
   const shown = useMemo(() => {
-    const types = EXPLORE_CATEGORIES.find((c) => c.id === category)?.types ?? [];
     const words = q.split(/\s+/).filter(Boolean);
+    if (!words.length) return pool;
     return pool.filter((c) => {
-      if (types.length && !types.includes(c.type)) return false;
-      if (!words.length) return true;
       const hay = searchText(c);
       return words.every((w) => hay.includes(w));
     });
-  }, [pool, category, q]);
+  }, [pool, q]);
+
+  const { loadMore } = feed;
+  const onScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      // After a failed page, asking again is the user's call ("Try again"), not every scroll tick's.
+      if (failed) return;
+      const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+      if (contentOffset.y + layoutMeasurement.height >= contentSize.height - LOAD_AHEAD) loadMore();
+    },
+    [loadMore, failed],
+  );
 
   // A few highlights: something happening nearby first, then lessons.
   const featured = useMemo(() => {
@@ -372,9 +419,14 @@ export default function ExploreScreen() {
   const featuredW = Math.min(310, Math.max(220, width * 0.76));
   const filtersOn = !!q || category !== 'all' || goalFilter !== 'all';
   const scope = goalFilter === 'all' ? 'your goals' : `“${getGoal(goalFilter).title}”`;
-  const countLine = q
-    ? `${shown.length} ${shown.length === 1 ? 'result' : 'results'} for “${query.trim()}”`
-    : `${shown.length} cards for ${scope}`;
+  // There may be more to come, so the count is a floor until the sources run out.
+  const count = `${shown.length}${feed.ended ? '' : '+'}`;
+  const one = shown.length === 1 && feed.ended;
+  const countLine = firstLoad
+    ? `Finding cards for ${scope}`
+    : q
+      ? `${count} ${one ? 'result' : 'results'} for “${query.trim()}”`
+      : `${count} ${one ? 'card' : 'cards'} for ${scope}`;
 
   const clearAll = () => {
     setQuery('');
@@ -401,6 +453,8 @@ export default function ExploreScreen() {
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
+        onScroll={onScroll}
+        scrollEventThrottle={64}
       >
         <View style={styles.inner} onLayout={(e) => setWidth(Math.round(e.nativeEvent.layout.width))}>
           <Animated.View entering={FadeIn.duration(300)} style={styles.pad}>
@@ -505,12 +559,27 @@ export default function ExploreScreen() {
 
           <View style={styles.pad}>
             {width > 0 && shown.length ? (
-              <View key={`${goalFilter}|${category}`}>
+              <View key={feed.epoch}>
                 <Mosaic items={shown} width={width - 28} onOpen={setOpen} />
               </View>
             ) : null}
 
-            {!shown.length ? (
+            {width > 0 && firstLoad ? <MosaicPlaceholder width={width - 28} /> : null}
+
+            {failed && !pool.length ? (
+              <Animated.View entering={FadeIn.duration(260)} style={styles.empty}>
+                <View style={styles.emptyIcon}>
+                  <Ionicons name="cloud-offline-outline" size={30} color={colors.ink} />
+                </View>
+                <Text style={styles.emptyTitle}>The cards did not load</Text>
+                <Text style={styles.emptyBody}>Your goals are safe. Check the connection and try again.</Text>
+                <PressableScale onPress={loadMore} accessibilityRole="button" accessibilityLabel="Try again" style={styles.clear}>
+                  <Text style={styles.clearText}>Try again</Text>
+                </PressableScale>
+              </Animated.View>
+            ) : null}
+
+            {!shown.length && !firstLoad && !(failed && !pool.length) ? (
               <Animated.View entering={FadeIn.duration(260)} style={styles.empty}>
                 <View style={styles.emptyIcon}>
                   <Ionicons name="compass-outline" size={30} color={colors.ink} />
@@ -541,6 +610,31 @@ export default function ExploreScreen() {
                   </PressableScale>
                 ) : null}
               </Animated.View>
+            ) : null}
+
+            {/* The end of the list: more on the way, a way to ask for more, or a calm full stop. */}
+            {pool.length ? (
+              <View style={styles.more} accessibilityLiveRegion="polite">
+                {feed.status === 'loading' ? (
+                  <Text style={styles.moreNote}>Loading more cards</Text>
+                ) : feed.ended ? (
+                  shown.length ? (
+                    <Text style={styles.moreNote}>That is everything for now. New cards arrive all the time.</Text>
+                  ) : null
+                ) : (
+                  <>
+                    {failed ? <Text style={styles.moreNote}>More cards did not load.</Text> : null}
+                    <PressableScale
+                      onPress={loadMore}
+                      accessibilityRole="button"
+                      accessibilityLabel={failed ? 'Try again' : 'Show more cards'}
+                      style={styles.moreButton}
+                    >
+                      <Text style={styles.moreButtonText}>{failed ? 'Try again' : 'Show more'}</Text>
+                    </PressableScale>
+                  </>
+                )}
+              </View>
             ) : null}
           </View>
 
@@ -717,6 +811,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#e9e4d9',
     justifyContent: 'flex-end',
   },
+  tileLoading: { opacity: 0.55 },
   tileCopy: { padding: 8 },
   tileTitle: { fontFamily: fonts.sansSemi, fontSize: 11.5, lineHeight: 14.5, color: colors.white },
   tileTitleBig: { fontFamily: fonts.serif, fontSize: 21, lineHeight: 25 },
@@ -803,6 +898,19 @@ const styles = StyleSheet.create({
     maxWidth: 320,
   },
   suggestions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 7, marginTop: 16 },
+  more: { alignItems: 'center', gap: 8, marginTop: 16, minHeight: 40, justifyContent: 'center' },
+  moreNote: { fontFamily: fonts.sans, fontSize: 13, color: colors.muted, textAlign: 'center' },
+  moreButton: {
+    height: 40,
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: colors.line,
+    backgroundColor: colors.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moreButtonText: { fontFamily: fonts.sansMedium, fontSize: 14.5, color: colors.ink },
   clear: { marginTop: 16, paddingVertical: 8, paddingHorizontal: 12 },
   clearText: {
     fontFamily: fonts.sansSemi,
