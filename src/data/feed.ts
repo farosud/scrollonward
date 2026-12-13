@@ -9,20 +9,12 @@
 import { CREATORS, LESSONS, TIDBITS, TIPS } from '@/src/data/content';
 import { getGoal } from '@/src/data/goals';
 import { Images } from '@/src/data/images';
+import type { Place } from '@/src/domain';
 import type { CardType, FeedCard, GoalId } from '@/src/types';
 
 export type TipDetail = { title: string; detail: string };
 
-export type Place = {
-  name: string;
-  what: string;
-  when: string;
-  where: string;
-  km: number;
-  rating: number;
-  perk: string;
-  planTitle: string;
-};
+export type { Place };
 
 export type LocalEvent = {
   title: string;
@@ -60,6 +52,8 @@ export type FeedItem = FeedCard & {
   goalName?: string;
   /** The goal as the app passed it to the engine. */
   goalRef?: string;
+  /** Set by the content engine on a card that has been shown before and is coming back. */
+  revisit?: boolean;
   /** Where the content lives (a video or a map link), when it has a home. */
   url?: string;
   /** A remote picture from a live source. Bundled art in `img` is always set too. */
@@ -734,7 +728,8 @@ export const EXPLORE_CATEGORIES: { id: ExploreCategory; label: string; types: Ca
   { id: 'creators', label: 'Creators', types: ['creator'] },
 ];
 
-const EXPLORE_TYPES: CardType[] = ['lesson', 'tidbit', 'tip', 'school', 'event', 'creator'];
+/** What "Everything" browses: the feed-only cards (nudges, recaps, future you, dividers) stay in the feed. */
+export const EXPLORE_TYPES: CardType[] = ['lesson', 'tidbit', 'tip', 'school', 'event', 'creator'];
 
 /**
  * A browsable pool for Explore: the first stretches of the feed for the given
@@ -761,8 +756,9 @@ export function searchText(item: FeedItem): string {
     item.body,
     item.kicker,
     item.meta,
-    g.title,
+    item.goalName ?? g.title,
     GOAL_SHORT[item.goal],
+    item.creator,
     item.place?.name,
     item.place?.where,
     item.event?.where,

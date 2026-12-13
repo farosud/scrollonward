@@ -29,3 +29,28 @@ export function resolveCity(text: string | undefined | null): CityInfo {
 
 /** Both launch cities are UTC-3 all year, so dates are worked out without the device time zone. */
 export const CITY_UTC_OFFSET_MS = -3 * 3600_000;
+
+export type LatLng = { lat: number; lng: number };
+
+/**
+ * The middle of each launch city (Plaza Independencia, the Obelisco). The app
+ * stores a city and never a position, so this is what a live place's distance
+ * is measured from. A city typed in freely has no center here: no distance is shown.
+ */
+const CITY_CENTER: Partial<Record<CityInfo['id'], LatLng>> = {
+  mendoza: { lat: -32.8895, lng: -68.8458 },
+  'buenos-aires': { lat: -34.6037, lng: -58.3816 },
+};
+
+export function cityCenter(city: CityInfo): LatLng | undefined {
+  return CITY_CENTER[city.id];
+}
+
+/** Great-circle distance in kilometres. */
+export function kmBetween(a: LatLng, b: LatLng): number {
+  const rad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}

@@ -35,11 +35,63 @@ export type Place = {
   what: string;
   when: string;
   where: string;
-  km: number;
-  rating: number;
+  /** Kilometres away. Left out when the source cannot say: never 0 as a stand-in. */
+  km?: number;
+  /** What `km` is measured from when that is not the user: the app knows a city, never a position. */
+  kmFrom?: 'center';
+  /** 1 to 5. Left out when the source has no rating. */
+  rating?: number;
+  /** How many reviews the rating rests on, when the source says. */
+  ratingCount?: number;
+  /** Where a live listing comes from. Absent for demo data. */
+  provider?: 'google';
   perk: string;
   planTitle: string;
 };
+
+export type PlaceFacts = {
+  /** "2.1 km", or "2.1 km from the center" for a live listing. */
+  distance?: string;
+  /** "2.1 km away", or "2.1 km from the center". */
+  distanceLong?: string;
+  /** "4.8 (demo)", or "4.6 (128)" for a live listing. */
+  rating?: string;
+  /** "4.8 rating (demo data)", or "4.6 rating on Google Maps, 128 reviews". */
+  ratingLong?: string;
+};
+
+const known = (n: number | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0;
+
+/**
+ * The distance and rating labels of a place, written once for every card that
+ * shows them. A fact the source did not give has no label, so the card leaves
+ * it out. Demo places keep saying that they are demo data.
+ */
+export function placeFacts(place: Place | undefined): PlaceFacts {
+  const out: PlaceFacts = {};
+  if (!place) return out;
+  const live = !!place.provider;
+  if (known(place.km)) {
+    const km = `${Math.max(0.1, Math.round(place.km * 10) / 10)} km`;
+    out.distance = place.kmFrom === 'center' ? `${km} from the center` : km;
+    out.distanceLong = place.kmFrom === 'center' ? out.distance : `${km} away`;
+  }
+  if (known(place.rating)) {
+    const rating = live ? place.rating.toFixed(1) : String(place.rating);
+    const count = known(place.ratingCount) ? Math.round(place.ratingCount) : 0;
+    out.rating = live ? (count ? `${rating} (${count})` : rating) : `${rating} (demo)`;
+    out.ratingLong = live
+      ? `${rating} rating on Google Maps${count ? `, ${count} ${count === 1 ? 'review' : 'reviews'}` : ''}`
+      : `${rating} rating (demo data)`;
+  }
+  return out;
+}
+
+/** "Near you · 2.1 km", or just "Near you" when the distance is not known. */
+export function placeNearLabel(place: Place | undefined): string {
+  const { distance } = placeFacts(place);
+  return distance ? `Near you · ${distance}` : 'Near you';
+}
 
 export type LocalEvent = {
   title: string;
