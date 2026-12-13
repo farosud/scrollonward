@@ -1,23 +1,15 @@
-import React, { useEffect } from 'react';
-import { View } from 'react-native';
+import React from 'react';
 import { Redirect } from 'expo-router';
 
 import { OnboardingFlow } from '@/src/components/onboarding/OnboardingFlow';
 import { PaywallScreen } from '@/src/components/paywall/PaywallScreen';
 import { Splash } from '@/src/components/Splash';
 import { useApp } from '@/src/state/AppContext';
-import { colors } from '@/src/theme/colors';
 
 export default function Index() {
+  // The root layout only mounts screens once the stored state has loaded,
+  // so `phase` here is the saved one: finished users go to the feed, others resume.
   const app = useApp();
-
-  useEffect(() => {
-    // If we hydrated into app phase from storage, stay there.
-  }, []);
-
-  if (!app.hydrated) {
-    return <View style={{ flex: 1, backgroundColor: colors.ink }} />;
-  }
 
   if (app.phase === 'app') {
     return <Redirect href="/(tabs)/feed" />;

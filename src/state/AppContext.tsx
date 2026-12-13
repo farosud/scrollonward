@@ -283,3 +283,13 @@ export function useApp() {
   if (!ctx) throw new Error('useApp must be used within AppProvider');
   return ctx;
 }
+
+/**
+ * Shows `fallback` until the stored state has loaded. Before that the context
+ * only holds the defaults, which is also all the static web export can know, so
+ * anything that reads state must sit below this gate. The fallback has to render
+ * the same on the server and on the first client render (React error #418 otherwise).
+ */
+export function HydrationGate({ children, fallback = null }: { children: React.ReactNode; fallback?: React.ReactNode }) {
+  return <>{useApp().hydrated ? children : fallback}</>;
+}
