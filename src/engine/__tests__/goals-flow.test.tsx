@@ -11,12 +11,14 @@ import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import ExploreScreen from '@/app/(tabs)/explore';
 import FeedScreen from '@/app/(tabs)/feed';
 import { DropzoneStep } from '@/src/components/onboarding/steps/DropzoneStep';
+import { noopAnalytics } from '@/src/services/analytics/adapters';
 import { PLACES_SEARCH_URL } from '@/src/services/content/adapters/places';
 import { resetServices, setServices } from '@/src/services/registry';
 import type { FeedContentService, FeedRequest } from '@/src/services/types';
 import { AppProvider, HydrationGate } from '@/src/state/AppContext';
 import { defaults } from '@/src/state/schema';
 import { saveState } from '@/src/state/storage';
+import { givePlus } from '@/src/testing/purchases';
 
 import { createEngineServices, type EngineServiceOptions } from '../service';
 
@@ -101,7 +103,7 @@ function serve(opts: EngineServiceOptions = {}, wrap: (real: FeedContentService)
   const asked: FeedRequest[] = [];
   const inner = wrap(createEngineServices({ seed: 5, now: () => NOW, ...opts }).content);
   setServices({
-    analytics: { track: () => undefined },
+    analytics: noopAnalytics,
     content: {
       feedPage(req) {
         asked.push(req);
@@ -120,6 +122,8 @@ const last = (asked: FeedRequest[], kind: 'feed' | 'explore') => {
 beforeEach(async () => {
   jest.useFakeTimers();
   await AsyncStorage.clear();
+  // The feed is a Plus tab: these users are in their free trial, as the store tells the app on start.
+  await givePlus();
   fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
     throw new Error('no network in tests');
   });

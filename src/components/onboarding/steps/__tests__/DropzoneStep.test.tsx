@@ -10,6 +10,7 @@ import { Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 
+import { noopAnalytics } from '@/src/services/analytics/adapters';
 import { resetServices, setServices } from '@/src/services/registry';
 import { setSupabaseForTests } from '@/src/services/supabase/client';
 import { AppProvider, HydrationGate, useApp } from '@/src/state/AppContext';
@@ -102,7 +103,7 @@ function aiOn(reply: (body: Body) => Reply) {
   process.env.EXPO_PUBLIC_AI_ENABLED = '1';
   setSupabaseForTests(client as unknown as SupabaseClient);
   resetServices();
-  setServices({ analytics: { track: () => undefined } });
+  setServices({ analytics: noopAnalytics });
   return asked;
 }
 
@@ -134,7 +135,7 @@ beforeEach(async () => {
   delete process.env.EXPO_PUBLIC_AI_ENABLED;
   setSupabaseForTests(undefined);
   resetServices();
-  setServices({ analytics: { track: () => undefined } });
+  setServices({ analytics: noopAnalytics });
   fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
     throw new Error('no network in tests');
   });

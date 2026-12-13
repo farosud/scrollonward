@@ -7,10 +7,18 @@ import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MasonryBoard } from '@/src/components/board/MasonryBoard';
+import { PrimaryButton, TextButton } from '@/src/components/onboarding/ui';
+import { paywallHref } from '@/src/components/paywall/open';
+import { RESTORE_MESSAGES, useOfferings, useRestorePurchases } from '@/src/components/paywall/usePurchases';
+import { FutureYouCapture, GENERATING_COPY } from '@/src/components/selfie/FutureYouViews';
+import { useFutureYou } from '@/src/components/selfie/useFutureYou';
 import { Toast } from '@/src/components/ui/primitives';
 import { GOALS, PHOTO_CREDITS, getGoal } from '@/src/data/goals';
 import { Images } from '@/src/data/images';
+import { formatDay, subscriptionPlan } from '@/src/domain';
 import { accountHint, accountLabel, useBackendStatus } from '@/src/services/backend/status';
+import { offerFromPackage, paywallOffers } from '@/src/services/purchases/offers';
+import { packageForPlan } from '@/src/services/purchases/prices';
 import { getServices } from '@/src/services/registry';
 import { useApp } from '@/src/state/AppContext';
 import { colors, fonts } from '@/src/theme/colors';
@@ -42,31 +50,41 @@ export default function ProfileScreen() {
   const stepsDone = app.planItems.filter((p) => p.done).length;
   const suggestions = GOALS.filter((g) => !goalIds.includes(g.id));
 
-  // Subscription copy always comes from the subscriptions service for the current region.
+  // The plan is the app's stored copy of the entitlement; every price comes from the store's
+  // offerings for the current region. Until those have loaded the card shows the plan without a price.
   const sub = app.subscription;
-  const offers = app.services.subscriptions.getOffers(app.region);
-  const offer =
-    sub.kind === 'none'
-      ? null
-      : sub.plan === 'winback'
-        ? app.services.subscriptions.getWinbackOffer(app.region)
-        : offers.find((o) => o.id === sub.plan) ?? offers[0];
-  const annual = offers[0];
+  const { offerings } = useOfferings(app.region);
+  const restorer = useRestorePurchases();
+  const plans = paywallOffers(offerings, app.region);
+  const planId = subscriptionPlan(sub);
+  const ownPackage = planId ? packageForPlan(offerings, planId) : null;
+  const offer = ownPackage ? offerFromPackage(ownPackage, { region: app.region, monthly: offerings?.current?.monthly }) : null;
+  const annual = plans[0]?.offer;
 
   const status =
-    sub.kind === 'trial'
+    sub.status === 'trial'
       ? { pill: 'FREE TRIAL', tone: styles.pillWarm, text: styles.pillWarmText }
-      : sub.kind === 'active'
+      : sub.status === 'active'
         ? { pill: 'ACTIVE', tone: styles.pillGreen, text: styles.pillGreenText }
-        : { pill: 'FREE', tone: styles.pillGhost, text: styles.pillGhostText };
+        : { pill: sub.status === 'expired' ? 'ENDED' : 'FREE', tone: styles.pillGhost, text: styles.pillGhostText };
 
-  const planLine = offer ? `${offer.title} · ${offer.priceLabel}` : 'Free board only';
+  const planLine = !app.isPro
+    ? 'Free board only'
+    : offer
+      ? `${offer.title} · ${offer.priceLabel}`
+      : planId === 'monthly'
+        ? 'Monthly'
+        : 'Annual';
   const renewal =
-    sub.kind === 'trial'
-      ? `Free trial ends ${sub.endsAt}. Then ${offer?.priceLabel} unless you cancel. We remind you ${app.remDays} days before.`
-      : sub.kind === 'active'
-        ? `Renews ${sub.renewsAt} at ${offer?.priceLabel}. Cancel any time.`
-        : 'Your board, drops and suggestions stay free. Plus unlocks your plan and the endless scroll.';
+    sub.status === 'trial'
+      ? `Free trial ends ${formatDay(sub.trialEndsAt)}. Then ${offer ? offer.priceLabel : 'your plan starts'} unless you cancel. We remind you ${app.remDays} days before.`
+      : sub.status === 'active'
+        ? `Renews ${formatDay(sub.renewsAt)}${offer ? ` at ${offer.priceLabel}` : ''}. Cancel any time.`
+        : sub.status === 'expired'
+          ? 'Your Plus plan has ended. Your board, drops and suggestions stay free, and Plus is here whenever you want it.'
+          : 'Your board, drops and suggestions stay free. Plus unlocks your plan and the endless scroll.';
+  /** "Annual $59.99 / year · Monthly $12.99 / month", for someone looking at Plus from the free tier. */
+  const priceLine = app.isPro ? '' : plans.map((p) => `${p.offer.title} ${p.offer.priceLabel}`).join(' · ');
 
   const metaBits = [
     app.city && app.city !== 'Other' ? app.city : null,
@@ -74,9 +92,13 @@ export default function ProfileScreen() {
   ].filter(Boolean);
 
   const restore = async () => {
-    await app.services.subscriptions.restore();
-    app.showToast('Restore purchases (simulated): you are up to date');
+    const outcome = await restorer.restore();
+    if (outcome) app.showToast(RESTORE_MESSAGES[outcome]);
   };
+
+  // Future you: the same flow as the onboarding step, opened from the invitation card.
+  const fy = useFutureYou('profile');
+  const [selfieOpen, setSelfieOpen] = useState(false);
 
   const addGoal = (id: GoalId) => {
     app.addGoal(id);
@@ -121,11 +143,7 @@ export default function ProfileScreen() {
                 <View style={styles.plusPill}>
                   <Ionicons name="sparkles" size={11} color={colors.white} />
                   <Text style={styles.plusPillText}>
-                    {sub.kind === 'none'
-                      ? 'Free'
-                      : sub.kind === 'trial'
-                        ? 'Plus trial'
-                        : 'Plus'}
+                    {!app.isPro ? 'Free' : sub.status === 'trial' ? 'Plus trial' : 'Plus'}
                   </Text>
                 </View>
                 {app.futureYouReady ? (
@@ -240,23 +258,23 @@ export default function ProfileScreen() {
             </View>
             <Text style={styles.subPlan}>{planLine}</Text>
             <Text style={styles.subRenewal}>{renewal}</Text>
+            {priceLine ? <Text style={styles.subPrices}>{priceLine}</Text> : null}
 
-            {sub.kind === 'none' ? (
+            {!app.isPro ? (
               <Pressable
-                onPress={() => {
-                  app.setPhase('paywall');
-                  router.replace('/');
-                }}
+                // Opens the paywall over the tabs: closing it comes straight back here, with no win-back.
+                onPress={() => router.push(paywallHref('profile', 'profile'))}
                 accessibilityRole="button"
-                accessibilityLabel={`See plans. ${annual.cta}`}
+                accessibilityLabel={annual ? `See plans. ${annual.cta}` : 'See plans'}
+                testID="profile-see-plans"
                 style={({ pressed }) => [styles.subCta, pressed && { opacity: 0.88 }]}
               >
-                <Text style={styles.subCtaText}>{annual.cta}</Text>
+                <Text style={styles.subCtaText}>{annual ? annual.cta : 'See plans'}</Text>
               </Pressable>
             ) : null}
 
             <View style={styles.subRows}>
-              {sub.kind !== 'none' ? (
+              {app.isPro ? (
                 <>
                   <Pressable
                     onPress={() =>
@@ -275,12 +293,14 @@ export default function ProfileScreen() {
               ) : null}
               <Pressable
                 onPress={restore}
+                disabled={restorer.status === 'busy'}
                 accessibilityRole="button"
                 accessibilityLabel="Restore purchases"
+                accessibilityState={{ busy: restorer.status === 'busy' }}
                 style={({ pressed }) => [styles.subRow, pressed && { opacity: 0.7 }]}
               >
                 <Ionicons name="refresh" size={18} color={colors.white} />
-                <Text style={styles.subRowText}>Restore purchases</Text>
+                <Text style={styles.subRowText}>{restorer.status === 'busy' ? 'Restoring...' : 'Restore purchases'}</Text>
                 <Ionicons name="chevron-forward" size={16} color="#b5b0a6" />
               </Pressable>
             </View>
@@ -288,55 +308,88 @@ export default function ProfileScreen() {
 
           {/* Future you */}
           <Text style={styles.groupLabel}>FUTURE YOU</Text>
-          <View style={styles.group}>
-            <View style={styles.row}>
-              <RowIcon name="sparkles-outline" />
-              <View style={styles.rowCopy}>
-                <Text style={styles.rowLabel}>Show future me tiles</Text>
-                <Text style={styles.rowHint}>
-                  {app.futureYouReady
-                    ? 'Stored privately (demo). Never used for training.'
-                    : 'No face data stored.'}
-                </Text>
+          <View style={styles.group} testID="future-you">
+            {fy.ready ? (
+              <>
+                <View style={styles.row}>
+                  <RowIcon name="sparkles-outline" />
+                  <View style={styles.rowCopy}>
+                    <Text style={styles.rowLabel}>Show future me tiles</Text>
+                    <Text style={styles.rowHint}>On your board and in your scroll. Stored privately (demo), never used for training.</Text>
+                  </View>
+                  <InkSwitch
+                    value={app.futureYouOn}
+                    onValueChange={app.setFutureYouOn}
+                    label="Show future me tiles"
+                  />
+                </View>
+                <View style={styles.fyRow}>
+                  {fy.results.map((r) => (
+                    <Image
+                      key={r.goalId}
+                      source={r.image}
+                      style={styles.fyImg}
+                      contentFit="cover"
+                      accessibilityLabel={`Future you: ${getGoal(r.goalId).title}`}
+                    />
+                  ))}
+                </View>
+                {fy.status === 'generating' ? (
+                  <Text accessibilityRole="progressbar" accessibilityLabel={GENERATING_COPY} style={styles.fyNote}>
+                    {GENERATING_COPY}
+                  </Text>
+                ) : null}
+                {fy.status === 'failed' && fy.error ? (
+                  <Text accessibilityLiveRegion="polite" style={styles.fyNote}>
+                    {fy.error.message} The pictures you have are still here.
+                  </Text>
+                ) : null}
+                <Divider />
+                <SettingRow
+                  icon="refresh-outline"
+                  label={fy.status === 'failed' && fy.error?.retryable ? 'Try again' : 'Make new ones'}
+                  hint="New pictures from the same photos"
+                  onPress={() => void fy.generate()}
+                  a11y={fy.status === 'failed' && fy.error?.retryable ? 'Try making new pictures again' : 'Make new future you pictures'}
+                />
+                <Divider />
+                <SettingRow
+                  icon="trash-outline"
+                  label="Delete my photos and future you"
+                  danger
+                  onPress={() => {
+                    fy.remove();
+                    setSelfieOpen(false);
+                    app.showToast('Photos and future you deleted');
+                  }}
+                />
+              </>
+            ) : selfieOpen ? (
+              <View style={styles.fyFlow}>
+                <FutureYouCapture fy={fy} />
+                <View style={styles.fyActions}>
+                  {fy.hint ? <Text style={styles.fyHint}>{fy.hint}</Text> : null}
+                  <PrimaryButton
+                    size="md"
+                    label={fy.status === 'generating' ? GENERATING_COPY : fy.status === 'failed' && fy.error?.retryable ? 'Try again' : 'Create my future me'}
+                    disabled={!fy.canGenerate}
+                    onPress={() => void fy.generate()}
+                  />
+                  <TextButton
+                    label="Skip for now"
+                    onPress={() => {
+                      fy.skip();
+                      setSelfieOpen(false);
+                    }}
+                  />
+                </View>
               </View>
-              <InkSwitch
-                value={app.futureYouOn}
-                onValueChange={app.setFutureYouOn}
-                label="Show future me tiles"
-              />
-            </View>
-            {app.futureYouReady ? (
-              <View style={styles.fyRow}>
-                {[Images.fy_tango, Images.fy_paris, Images.fy_run, Images.fy_mountains].map(
-                  (src, i) => (
-                    <Image key={i} source={src} style={styles.fyImg} contentFit="cover" />
-                  ),
-                )}
-              </View>
-            ) : null}
-            <Divider />
-            {app.futureYouReady ? (
-              <SettingRow
-                icon="trash-outline"
-                label="Delete my face data"
-                danger
-                onPress={() => {
-                  app.setFutureYouReady(false);
-                  app.setSelfieShots(0);
-                  app.setSelfieConsent(false);
-                  app.showToast('Face data deleted');
-                }}
-              />
             ) : (
               <SettingRow
                 icon="camera-outline"
-                label="Add my face (simulated)"
-                onPress={() => {
-                  app.setSelfieShots(3);
-                  app.setSelfieConsent(true);
-                  app.setFutureYouReady(true);
-                  app.showToast('Future you created (simulated)');
-                }}
+                label="Add your selfie"
+                hint="Optional. See yourself inside your goals. Photos stay private and you can delete them any time."
+                onPress={() => setSelfieOpen(true)}
               />
             )}
           </View>
@@ -935,6 +988,29 @@ const styles = StyleSheet.create({
   },
   fyRow: { flexDirection: 'row', gap: 8, paddingBottom: 14 },
   fyImg: { flex: 1, aspectRatio: 0.75, borderRadius: 14 },
+  fyNote: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: colors.ink,
+    paddingBottom: 12,
+  },
+  fyFlow: { paddingBottom: 12 },
+  fyActions: { marginTop: 16, gap: 8 },
+  fyHint: {
+    fontFamily: fonts.sans,
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.muted,
+    textAlign: 'center',
+  },
+  subPrices: {
+    fontFamily: fonts.sansMedium,
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: colors.white,
+    marginTop: 8,
+  },
 
   segment: {
     flexDirection: 'row',

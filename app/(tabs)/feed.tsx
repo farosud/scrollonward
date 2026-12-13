@@ -30,9 +30,11 @@ import { FeedCardView } from '@/src/components/feed/FeedCardView';
 import { FeedToast } from '@/src/components/feed/FeedToast';
 import { PlanSheet } from '@/src/components/feed/PlanSheet';
 import { PressableScale } from '@/src/components/feed/ui';
+import { PlusGate } from '@/src/components/paywall/PlusGate';
 import { DEFAULT_GOALS, GOAL_SHORT, STRETCH, type FeedItem } from '@/src/data/feed';
 import { GOALS, getGoal } from '@/src/data/goals';
 import { useEngineFeed } from '@/src/engine/useEngineFeed';
+import { firstTime, track } from '@/src/services/analytics/track';
 import { useApp } from '@/src/state/AppContext';
 import { colors, fonts } from '@/src/theme/colors';
 import type { GoalId } from '@/src/types';
@@ -56,7 +58,19 @@ function goalsFor(filter: Filter, goals: GoalId[]) {
   return filter === 'all' ? goals : [filter];
 }
 
+/** What every card event says about the card: its kind and its goal. Never its text. */
+function cardProps(item: FeedItem) {
+  return { card_kind: item.type, goal_id: item.goal, surface: 'feed' } as const;
+}
+
 export default function FeedScreen() {
+  const app = useApp();
+  // The endless scroll is part of Plus. A locked tab runs none of the feed below: no paging, no requests.
+  if (!app.can('feed')) return <PlusGate feature="feed" tone="dark" />;
+  return <Feed />;
+}
+
+function Feed() {
   const insets = useSafeAreaInsets();
   const app = useApp();
   const focused = useIsFocused();
@@ -164,6 +178,14 @@ export default function FeedScreen() {
     scrollY.set(0);
   }, [epoch, scrollY]);
 
+  // Analytics: a card counts as seen once per run of the app, when it becomes the card
+  // on screen. Not per render and not per scroll event: `firstTime` remembers the id.
+  const onScreen = focused && cardH > 0 ? items[activeIndex] : undefined;
+  useEffect(() => {
+    if (!onScreen || !firstTime(`feed_card_seen:${onScreen.id}`)) return;
+    track('feed_card_seen', { card_kind: onScreen.type, goal_id: onScreen.goal, position: activeIndex });
+  }, [onScreen, activeIndex]);
+
   const goTo = useCallback((index: number) => {
     const l = live.current;
     if (l.cardH <= 0) return;
@@ -246,6 +268,7 @@ export default function FeedScreen() {
       img: item.img,
       type: item.type,
     });
+    track(was ? 'card_unsaved' : 'card_saved', cardProps(item));
     a.showToast(was ? 'Removed from saved' : `Saved. Helps: ${item.goalName ?? getGoal(item.goal).title}`);
   }, []);
 
@@ -261,6 +284,7 @@ export default function FeedScreen() {
       goal: item.type === 'adjacent' && item.next ? item.next : item.goal,
       done: false,
     });
+    track('card_planned', cardProps(item));
     a.showToast("Added to this week's plan");
   }, []);
 
@@ -279,12 +303,15 @@ export default function FeedScreen() {
       return;
     }
     a.markDidIt(item.id);
+    // "Did it" is the feed's positive signal: there is no like button.
+    track('card_liked', cardProps(item));
     a.showToast('Nice. Marked as done.');
   }, []);
 
   const onLess = useCallback(
     (item: FeedItem) => {
       appRef.current.markLess(item.id);
+      track('card_less', cardProps(item));
       appRef.current.showToast('Got it. Showing less like this.');
       goTo(item.index + 1);
     },

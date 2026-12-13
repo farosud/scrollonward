@@ -1,13 +1,14 @@
-/** Mock implementations. No network, no keys. */
+/**
+ * Mock implementations of intent, content and places. No network, no keys.
+ * The purchases, selfie and analytics mocks live in their own folders.
+ */
 import { STRETCH, makeFeedItem } from '@/src/data/feed';
 import type { Drop, DropInput } from '@/src/domain';
 
 import { createLocalAiService, scorerInput } from './ai/local';
-import { mockImages } from './images';
 import type { GuessInput } from './intent/guess';
 import { aiInputFor, createIntentService } from './intent/service';
-import { mockSubscriptions } from './subscriptions';
-import type { AnalyticsService, ContentService, ImageGenService, IntentService, PlacesService, PurchasesService } from './types';
+import type { ContentService, IntentService, PlacesService } from './types';
 
 /** What a drop gives the guesser to read. A link is read field by field: a title outweighs a slug or a handle. */
 export function guessInputFor(drop: Drop | DropInput): GuessInput {
@@ -41,22 +42,3 @@ export const mockPlaces: PlacesService = {
     }));
   },
 };
-
-export const mockImageGen: ImageGenService = {
-  futureYou: ({ goalIds }) => mockImages.generateFutureYou(goalIds),
-};
-
-export const mockPurchases: PurchasesService = {
-  offerings: (region) => ({ packages: mockSubscriptions.getOffers(region), winback: mockSubscriptions.getWinbackOffer(region) }),
-  purchase: (plan, region) => mockSubscriptions.purchase(plan, region),
-  restore: () => mockSubscriptions.restore(),
-};
-
-/** Logs to the console in development only. Never sends anything anywhere. */
-export function createMockAnalytics(log: (...args: unknown[]) => void = console.log): AnalyticsService {
-  return {
-    track(event, props) {
-      if (__DEV__) log('[analytics]', event, props ?? {});
-    },
-  };
-}

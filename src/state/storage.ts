@@ -5,7 +5,8 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export const SCHEMA_VERSION = 1;
+/** 2: the subscription is the domain's `SubscriptionState`, and `futureYouGoals` exists. See `migrate`. */
+export const SCHEMA_VERSION = 2;
 export const STORAGE_KEY = 'scrollonward:v1';
 /** The key the first demo wrote: a bare state object with no version. */
 export const LEGACY_KEY = 'scrollonward.demo.v1';

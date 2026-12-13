@@ -1,8 +1,11 @@
 import { StatusBar } from 'expo-status-bar';
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { GENERATING_COPY } from '@/src/components/selfie/FutureYouViews';
+import { useFutureYou } from '@/src/components/selfie/useFutureYou';
 import { ONBOARDING_STEPS } from '@/src/data/onboarding';
+import { track } from '@/src/services/analytics/track';
 import { useApp } from '@/src/state/AppContext';
 import type { OnboardingStep } from '@/src/types';
 
@@ -35,16 +38,32 @@ export function OnboardingFlow() {
   const [nav, setNav] = useState<{ index: number; direction: 1 | -1 }>({ index, direction: 1 });
   if (nav.index !== index) setNav({ index, direction: index > nav.index ? 1 : -1 });
 
-  const [fyBusy, setFyBusy] = useState(false);
+  // The selfie step's flow lives here so the footer button and the step body share one state.
+  const fy = useFutureYou('onboarding');
   const [builtStep, setBuiltStep] = useState<OnboardingStep | null>(null);
   const onBuilt = useCallback(() => setBuiltStep('building'), []);
 
+  useEffect(() => {
+    track('onboarding_step_viewed', { step, index });
+  }, [step, index]);
+
   const next = () => {
+    track('onboarding_step_completed', { step });
+    if (index === total - 1) track('onboarding_completed');
     if (step === 'building') setBuiltStep(null);
+    if (step === 'selfie') fy.leave();
+    app.nextOnboarding();
+  };
+  /** "Skip for now": the step is left as it is and the flow moves on. */
+  const skip = () => {
+    track('onboarding_step_skipped', { step });
+    // Whatever the selfie step was doing is dropped: nothing it finishes later is kept.
+    if (step === 'selfie') fy.skip();
     app.nextOnboarding();
   };
   const back = () => {
     setBuiltStep(null);
+    if (step === 'selfie') fy.leave();
     app.backOnboarding();
   };
 
@@ -70,23 +89,18 @@ export function OnboardingFlow() {
   }
   if (step === 'dropzone') {
     footer.disabled = app.goalIds.length < 1;
-    footer.onSkip = next;
+    footer.onSkip = skip;
     if (footer.disabled) footer.hint = 'Drop at least one thing to continue';
   }
   if (step === 'selfie') {
-    footer.onSkip = next;
-    if (!app.futureYouReady) {
+    // Optional, always: the skip link works while idle, while generating and after a failure.
+    footer.onSkip = skip;
+    if (fy.status !== 'ready') {
       // One primary action at a time: make the pictures first, then continue.
-      footer.label = fyBusy ? 'Creating your future you...' : 'Create my future me';
-      footer.disabled = app.selfieShots < 2 || !app.selfieConsent || fyBusy;
-      if (app.selfieShots < 2) footer.hint = 'Add at least 2 photos';
-      else if (!app.selfieConsent) footer.hint = 'Tick the box to agree';
-      footer.onPress = async () => {
-        setFyBusy(true);
-        await app.services.images.generateFutureYou(app.goalIds);
-        app.setFutureYouReady(true);
-        setFyBusy(false);
-      };
+      footer.label = fy.status === 'generating' ? GENERATING_COPY : fy.status === 'failed' && fy.error?.retryable ? 'Try again' : 'Create my future me';
+      footer.disabled = !fy.canGenerate;
+      footer.hint = fy.hint;
+      footer.onPress = () => void fy.generate();
     }
   }
   if (step === 'building') footer.disabled = builtStep !== 'building';
@@ -108,7 +122,7 @@ export function OnboardingFlow() {
       case 'breakdown':
         return <BreakdownStep />;
       case 'selfie':
-        return <SelfieStep busy={fyBusy} />;
+        return <SelfieStep fy={fy} />;
       case 'prefs':
         return <PrefsStep />;
       case 'tastes':

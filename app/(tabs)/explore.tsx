@@ -41,6 +41,7 @@ import {
 import { GOALS, getGoal } from '@/src/data/goals';
 import { placeNearLabel } from '@/src/domain';
 import { useExploreFeed } from '@/src/engine/useExploreFeed';
+import { track } from '@/src/services/analytics/track';
 import { useApp } from '@/src/state/AppContext';
 import { colors, fonts } from '@/src/theme/colors';
 import type { GoalId } from '@/src/types';
@@ -443,6 +444,7 @@ export default function ExploreScreen() {
       img: item.img,
       type: item.type,
     });
+    track(was ? 'card_unsaved' : 'card_saved', { card_kind: item.type, goal_id: item.goal, surface: 'explore' });
     app.showToast(was ? 'Removed from saved' : `Saved. Helps: ${getGoal(item.goal).title}`);
   };
 
@@ -684,6 +686,7 @@ export default function ExploreScreen() {
         onClose={() => setOpen(null)}
         onSave={toggleSave}
         onPlan={(item) => {
+          if (!app.inPlan(item.id)) track('card_planned', { card_kind: item.type, goal_id: item.goal, surface: 'explore' });
           app.addToPlan({ id: item.id, title: item.planTitle, goal: item.goal, done: false });
           app.showToast("Added to this week's plan");
           setOpen(null);

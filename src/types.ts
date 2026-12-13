@@ -87,11 +87,6 @@ export type Region = 'US' | 'AR';
 
 export type PlanId = 'annual' | 'monthly' | 'winback';
 
-export type SubscriptionStatus =
-  | { kind: 'none' }
-  | { kind: 'trial'; plan: PlanId; endsAt: string }
-  | { kind: 'active'; plan: PlanId; renewsAt: string };
-
 export type ScrollFeel = 'Short clips, fast' | 'Longer lessons, calm' | 'A mix of both';
 
 export type OnboardingStep =

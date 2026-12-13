@@ -17,6 +17,8 @@ export type IntentGuess = {
   goalIds: GoalId[];
   confidence: 'high' | 'medium' | 'low';
   note?: string;
+  /** Who read it: the model, the scorer on the device, or a fixture (the sample photo). */
+  source?: 'ai' | 'local' | 'mock';
 };
 
 /** What the unfurl read from a link, when it could read anything. */
@@ -66,7 +68,7 @@ export function intentGuessOf(result: AiGuessResult): IntentGuess {
 /** The pause keeps the "reading..." moment on screen even when the answer is instant. */
 async function guess(input: AiGuessInput, ms: number): Promise<IntentGuess> {
   const [result] = await Promise.all([getServices().ai.guessGoals(input), delay(ms)]);
-  return intentGuessOf(result);
+  return { ...intentGuessOf(result), source: result.source };
 }
 
 export const mockAi: AiService = {
@@ -79,6 +81,7 @@ export const mockAi: AiService = {
       goalIds: ['paris', 'french'],
       confidence: 'medium',
       note: 'Vision mock: Eiffel Tower, Paris, travel',
+      source: 'mock',
     };
   },
   guessFromText(text, locale) {
@@ -87,7 +90,7 @@ export const mockAi: AiService = {
   async guessFromVoice(locale) {
     const heard = await guess({ kind: 'voice', transcript: VOICE_SAMPLE, locale }, 1800);
     // The sample always says the same thing. If neither the model nor the scorer places it, the demo answer stands.
-    if (heard.confidence === 'low' || !heard.goalIds.length) return { goalIds: ['calm'], confidence: 'high', note: `“${VOICE_SAMPLE}”` };
+    if (heard.confidence === 'low' || !heard.goalIds.length) return { goalIds: ['calm'], confidence: 'high', note: `“${VOICE_SAMPLE}”`, source: 'mock' };
     return { ...heard, note: `“${VOICE_SAMPLE}”` };
   },
 };

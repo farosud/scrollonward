@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { defaults, migrate } from '../schema';
-import { LEGACY_KEY, STORAGE_KEY, clearState, createWriter, loadState, saveState } from '../storage';
+import { LEGACY_KEY, SCHEMA_VERSION, STORAGE_KEY, clearState, createWriter, loadState, saveState } from '../storage';
 
 beforeEach(() => AsyncStorage.clear());
 
@@ -13,7 +13,8 @@ describe('storage', () => {
   it('round trips state under the versioned key', async () => {
     const state = { ...defaults, phase: 'app' as const, city: 'Mendoza', goalIds: ['tango' as const], languages: ['English', 'Spanish'] };
     await saveState(state);
-    expect(JSON.parse((await AsyncStorage.getItem(STORAGE_KEY))!).version).toBe(1);
+    expect(JSON.parse((await AsyncStorage.getItem(STORAGE_KEY))!).version).toBe(SCHEMA_VERSION);
+    expect(SCHEMA_VERSION).toBe(2);
     expect(await loadState(migrate)).toEqual(state);
   });
 
