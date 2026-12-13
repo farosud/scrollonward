@@ -40,7 +40,7 @@ describe('taxonomy', () => {
     expect(match('Quiero aprender francés para viajar')[0].goal.id).toBe('learn-french');
     expect(match('Something calm in the mornings, maybe meditation')[0].goal.id).toBe('meditate-every-morning');
     expect(match('Eiffel Tower, Paris, travel')[0].goal.id).toBe('visit-paris');
-    expect(match('https://www.youtube.com/watch?v=abc · Tango basics: the walk')[0].goal.id).toBe('dance-tango');
+    expect(match('https://www.youtube.com/watch?v=abc · Tango para principiantes: el abrazo')[0].goal.id).toBe('dance-tango');
     expect(match('zzzz qqqq')).toEqual([]);
     const [top] = match('learn to dance tango');
     expect(top.confidence).toBeGreaterThan(0.5);

@@ -1,14 +1,17 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, {
   createContext,
   useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
+import { AppState, Platform } from 'react-native';
 
 import { ONBOARDING_STEPS } from '@/src/data/onboarding';
+import { defaults, migrate, type Persisted } from '@/src/state/schema';
+import { clearState, createWriter, loadState } from '@/src/state/storage';
 import { mockAi } from '@/src/services/ai';
 import { mockImages } from '@/src/services/images';
 import { mockSubscriptions } from '@/src/services/subscriptions';
@@ -25,43 +28,6 @@ import type {
   ScrollFeel,
   SubscriptionStatus,
 } from '@/src/types';
-
-const STORAGE_KEY = 'scrollonward.demo.v1';
-
-type Persisted = {
-  phase: AppPhase;
-  onboardingStep: OnboardingStep;
-  name: string;
-  ageRange: string;
-  /** Free typed city (city level only, never GPS). Empty until the user types it. */
-  city: string;
-  /** Languages the user wants content in. At least one once onboarding is done. */
-  languages: string[];
-  areas: LifeArea[];
-  board: BoardItem[];
-  goalIds: GoalId[];
-  win: string;
-  why: string;
-  localCards: boolean;
-  selfieShots: number;
-  selfieConsent: boolean;
-  futureYouOn: boolean;
-  futureYouReady: boolean;
-  feel: ScrollFeel;
-  moreOf: string[];
-  tastes: string[];
-  avoid: string[];
-  remTime: string;
-  remDays: number;
-  notif: boolean;
-  region: Region;
-  selectedPlan: PlanId;
-  subscription: SubscriptionStatus;
-  planItems: PlanItem[];
-  saved: SavedItem[];
-  didIt: Record<string, boolean>;
-  less: Record<string, boolean>;
-};
 
 type AppContextValue = Persisted & {
   /** Primary language: first of `languages`. Kept for callers that want one. */
@@ -114,62 +80,10 @@ type AppContextValue = Persisted & {
   };
 };
 
-const defaults: Persisted = {
-  phase: 'splash',
-  onboardingStep: 'welcome',
-  name: 'Emi',
-  ageRange: '25 to 34',
-  city: '',
-  languages: ['English'],
-  areas: ['Hobbies', 'Travel', 'Health'],
-  board: [],
-  goalIds: [],
-  win: 'Dance a full tanda at a milonga',
-  why: 'I want to feel at home in my own city',
-  localCards: true,
-  selfieShots: 0,
-  selfieConsent: false,
-  futureYouOn: true,
-  futureYouReady: false,
-  feel: 'A mix of both',
-  moreOf: ['Local classes', 'Beginner lessons'],
-  tastes: ['Short clips', 'Lessons', 'Local places', 'Events'],
-  avoid: ['Diet culture'],
-  remTime: '21:00',
-  remDays: 2,
-  notif: true,
-  region: 'US',
-  selectedPlan: 'annual',
-  subscription: { kind: 'none' },
-  planItems: [
-    {
-      id: 'p0',
-      title: 'Book a beginner class, Thu 20:00',
-      goal: 'tango',
-      done: false,
-    },
-  ],
-  saved: [],
-  didIt: {},
-  less: {},
-};
-
 const AppContext = createContext<AppContextValue | null>(null);
 
 function toggleIn(arr: string[], v: string): string[] {
   return arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
-}
-
-/** Upgrades state saved before languages became a list and city became free text. */
-function migrate(raw: unknown): Partial<Persisted> {
-  const { language, ...rest } = (raw ?? {}) as Partial<Persisted> & { language?: unknown };
-  if (!Array.isArray(rest.languages)) {
-    if (typeof language === 'string' && language) rest.languages = [language];
-    else delete rest.languages;
-  }
-  // 'Other' was a chip in the old fixed city list, not a place.
-  if (typeof rest.city !== 'string' || rest.city === 'Other') delete rest.city;
-  return rest;
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -177,30 +91,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [toast, setToast] = useState('');
 
+  const writer = useRef(createWriter()).current;
+
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const raw = await AsyncStorage.getItem(STORAGE_KEY);
-        if (raw && !cancelled) {
-          const parsed = migrate(JSON.parse(raw));
-          setState((s) => ({ ...s, ...parsed, phase: parsed.phase ?? 'splash' }));
-        }
-      } catch {
-        // ignore corrupt storage
-      } finally {
-        if (!cancelled) setHydrated(true);
-      }
-    })();
+    loadState(migrate).then((loaded) => {
+      if (cancelled) return;
+      setState(loaded);
+      setHydrated(true);
+    });
     return () => {
       cancelled = true;
     };
   }, []);
 
+  // Debounced writes, flushed when the app goes to the background or the page closes.
   useEffect(() => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(state)).catch(() => undefined);
-  }, [state, hydrated]);
+    if (hydrated) writer.schedule(state);
+  }, [state, hydrated, writer]);
+
+  useEffect(() => {
+    const flush = () => void writer.flush();
+    const sub = AppState.addEventListener('change', (s) => (s === 'active' ? undefined : flush()));
+    const web = Platform.OS === 'web' && typeof window !== 'undefined';
+    if (web) window.addEventListener('pagehide', flush);
+    return () => {
+      sub.remove();
+      if (web) window.removeEventListener('pagehide', flush);
+    };
+  }, [writer]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -259,10 +178,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resetDemo = useCallback(() => {
+    writer.cancel();
     setState({ ...defaults, phase: 'splash' });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => undefined);
+    clearState().catch(() => undefined);
     showToast('Demo reset');
-  }, [showToast]);
+  }, [showToast, writer]);
 
   const value = useMemo<AppContextValue>(
     () => ({
