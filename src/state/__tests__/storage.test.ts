@@ -33,6 +33,23 @@ describe('storage', () => {
     expect(s.remDays).toBe(3);
   });
 
+  it('keeps only goals the board can show, so stale ids never reach the feed or Explore', () => {
+    const board = (goalId: unknown) => ({ id: `b-${String(goalId)}`, goalId, kind: 'text', label: String(goalId), image: 0, createdAt: 1 });
+    const s = migrate(
+      {
+        // A taxonomy id from another build, a retired id, a prototype key, junk and a repeat.
+        goalIds: ['calm', 'dance-tango', 'retired-goal', 'constructor', 42, null, 'calm', 'run-5k'],
+        board: [board('calm'), board('retired-goal'), null, board('run')],
+      },
+      1,
+    );
+    expect(s.goalIds).toEqual(['calm', 'tango', 'run']);
+    expect(s.board.map((b) => b.goalId)).toEqual(['calm', 'run']);
+    // A healthy board comes back as it was.
+    const healthy = { ...defaults, goalIds: ['paris' as const, 'bando' as const], board: [board('paris'), board('bando')] };
+    expect(migrate(healthy, 1)).toEqual(healthy);
+  });
+
   it('migrates the first demo format', async () => {
     await AsyncStorage.setItem(LEGACY_KEY, JSON.stringify({ phase: 'onboarding', onboardingStep: 'dropzone', language: 'Spanish', city: 'Other' }));
     const s = await loadState(migrate);
