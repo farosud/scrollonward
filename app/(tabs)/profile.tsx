@@ -10,6 +10,8 @@ import { MasonryBoard } from '@/src/components/board/MasonryBoard';
 import { Toast } from '@/src/components/ui/primitives';
 import { GOALS, PHOTO_CREDITS, getGoal } from '@/src/data/goals';
 import { Images } from '@/src/data/images';
+import { accountHint, accountLabel, useBackendStatus } from '@/src/services/backend/status';
+import { getServices } from '@/src/services/registry';
 import { useApp } from '@/src/state/AppContext';
 import { colors, fonts } from '@/src/theme/colors';
 import type { GoalId, Region } from '@/src/types';
@@ -31,6 +33,7 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const app = useApp();
+  const backend = useBackendStatus();
   const [boardOpen, setBoardOpen] = useState(false);
   const [open, setOpen] = useState<'privacy' | 'about' | null>(null);
 
@@ -405,6 +408,18 @@ export default function ProfileScreen() {
             />
             <Divider />
             <SettingRow
+              icon="cloud-outline"
+              label="Account"
+              hint={accountHint(backend)}
+              value={accountLabel(backend)}
+              onPress={() => {
+                void getServices().backend.sync();
+                app.showToast(backend.reason ?? accountHint(backend));
+              }}
+              a11y={`Account: ${accountLabel(backend)}. Tap to sync now`}
+            />
+            <Divider />
+            <SettingRow
               icon="lock-closed-outline"
               label="Privacy"
               expanded={open === 'privacy'}
@@ -412,7 +427,10 @@ export default function ProfileScreen() {
             />
             {open === 'privacy' ? (
               <Text style={styles.expandText}>
-                Your board, drops and plan stay on this device in the demo. Selfies and
+                {backend.account === 'none'
+                  ? 'Your board, drops and plan stay on this device in the demo.'
+                  : 'Your board, goals and plan are saved on this device and backed up to your own private account. Only you can read them.'}{' '}
+                Selfies and
                 future-you images are private, never used to train models, and you can
                 delete your face data any time. Links you drop are shown with the official
                 embed and never copied.

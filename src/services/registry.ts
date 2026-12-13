@@ -7,6 +7,7 @@ import { Platform } from 'react-native';
 
 import { createEngineServices } from '@/src/engine/service';
 
+import { createBackendService } from './backend/service';
 import { createMockAnalytics, mockContent, mockImageGen, mockIntent, mockPlaces, mockPurchases } from './mocks';
 import type { Services } from './types';
 import { createUnfurlService, mockUnfurl } from './unfurl/service';
@@ -34,6 +35,8 @@ export function createDefaultServices(): Services {
     imageGen: mockImageGen,
     purchases: mockPurchases,
     analytics: createMockAnalytics(),
+    // Local-only (a no-op) unless both EXPO_PUBLIC_SUPABASE_ env vars are set.
+    backend: createBackendService(),
   };
 }
 

@@ -13,6 +13,7 @@ import { defaults, migrate, type Persisted } from '@/src/state/schema';
 import { clearState, createWriter, loadState } from '@/src/state/storage';
 import { mockAi } from '@/src/services/ai';
 import { mockImages } from '@/src/services/images';
+import { getServices } from '@/src/services/registry';
 import { mockSubscriptions } from '@/src/services/subscriptions';
 import type {
   AppPhase,
@@ -109,6 +110,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (hydrated) writer.schedule(state);
   }, [state, hydrated, writer]);
 
+  // Backend sync starts once the stored state is in and hears every state after that.
+  // What it pulls comes back through setState, so it is saved locally like any other edit.
+  useEffect(() => {
+    if (hydrated) return getServices().backend.start(setState);
+  }, [hydrated]);
+
+  useEffect(() => {
+    if (hydrated) getServices().backend.stateChanged(state);
+  }, [state, hydrated]);
+
   useEffect(() => {
     const flush = () => void writer.flush();
     const sub = AppState.addEventListener('change', (s) => (s === 'active' ? undefined : flush()));
@@ -180,6 +191,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     writer.cancel();
     setState({ ...defaults, phase: 'splash' });
     clearState().catch(() => undefined);
+    // Also forgets the sync notes and signs out, so the next start is a new guest.
+    void getServices().backend.reset();
     showToast('Demo reset');
   }, [showToast, writer]);
 
