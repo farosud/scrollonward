@@ -6,6 +6,7 @@ import { MasonryBoard } from '@/src/components/board/MasonryBoard';
 import { GOALS, getGoal } from '@/src/data/goals';
 import { Images } from '@/src/data/images';
 import { byId } from '@/src/data/taxonomy';
+import { VOICE_SAMPLE } from '@/src/services/ai';
 import { demoPick } from '@/src/services/intent/demo';
 import { getServices } from '@/src/services/registry';
 import type { Unfurled } from '@/src/services/unfurl/parse';
@@ -85,11 +86,16 @@ export function DropzoneStep() {
   const [linkChips, setLinkChips] = useState<GoalId[]>([]);
   /** Set when we are not sure: the line that says why, shown with every goal to pick from. */
   const [linkAsk, setLinkAsk] = useState<string | null>(null);
+  /** A goal the AI named that is not in the taxonomy: shown by name, as a chip of its own. */
+  const [linkCustom, setLinkCustom] = useState<string | null>(null);
   const [linkCard, setLinkCard] = useState<Unfurled | null>(null);
   const [photoState, setPhotoState] = useState<'idle' | 'reading' | 'ready'>('idle');
   const [photoPick, setPhotoPick] = useState<GoalId[]>(['paris']);
   const [text, setText] = useState('');
   const [voice, setVoice] = useState<'idle' | 'rec' | 'done'>('idle');
+  const [voiceGoals, setVoiceGoals] = useState<GoalId[]>([]);
+  /** The language the AI answers in. The local guesser reads both, whatever this says. */
+  const locale = app.language === 'Spanish' ? 'es' : 'en';
 
   const readLink = async (url: string) => {
     setLinkUrl(url);
@@ -97,19 +103,27 @@ export function DropzoneStep() {
     const { unfurl, intent, analytics } = getServices();
     // Real title and thumbnail where the source allows it, a clean card from the URL otherwise.
     const card = await unfurl.unfurl(url);
-    const result = await intent.chipsForDrop({
-      kind: 'link',
-      url: card.url,
-      provider: card.provider,
-      // A title made from the URL is not a second witness: the guesser reads the URL itself.
-      title: card.quality === 'rich' ? card.title : undefined,
-      description: card.description,
-      author: card.author ?? card.handle,
-    });
+    // Through the registry: Gemini when AI is on, the local guesser when it is off or does not answer.
+    const result = await intent.chipsForDrop(
+      {
+        kind: 'link',
+        url: card.url,
+        provider: card.provider,
+        // A title made from the URL is not a second witness: the guesser reads the URL itself.
+        title: card.quality === 'rich' ? card.title : undefined,
+        description: card.description,
+        author: card.author ?? card.handle,
+      },
+      { locale },
+    );
     const pick = demoPick(result.chips.map((c) => ({ goalId: c.goalId, weight: c.confidence })));
-    const sure = result.band !== 'low' && pick.goalIds.length > 0 && !pick.unmapped;
-    analytics.track('link_unfurled', { provider: card.provider, source: card.source, quality: card.quality, band: result.band });
+    // The AI may name a goal the taxonomy does not have. When that is its best guess, it is what the link is about.
+    const named = result.custom?.[0];
+    const custom = named && named.confidence >= (result.chips[0]?.confidence ?? 0) ? named.label : null;
+    const sure = result.band !== 'low' && pick.goalIds.length > 0 && !pick.unmapped && !custom;
+    analytics.track('link_unfurled', { provider: card.provider, source: card.source, quality: card.quality, band: result.band, guess: result.source ?? 'local' });
     setLinkCard(card);
+    setLinkCustom(custom);
     if (sure) {
       setLinkChips(pick.goalIds);
       setLinkGoal(pick.goalIds[0]);
@@ -120,9 +134,11 @@ export function DropzoneStep() {
       setLinkChips([...pick.goalIds, ...others]);
       setLinkGoal(null);
       setLinkAsk(
-        pick.unmapped
-          ? `Reads as “${byId(pick.unmapped)?.name}”. No demo cards for that goal yet, so pick the closest.`
-          : (result.note ?? 'The link alone does not say what it is about.'),
+        custom
+          ? `Reads as “${custom}”. No demo cards for that goal yet, so pick the closest.`
+          : pick.unmapped
+            ? `Reads as “${byId(pick.unmapped)?.name}”. No demo cards for that goal yet, so pick the closest.`
+            : (result.note ?? 'The link alone does not say what it is about.'),
       );
     }
     setLinkState('ready');
@@ -188,6 +204,12 @@ export function DropzoneStep() {
                   {linkAsk ? 'What do you want from this?' : 'We think this is'}
                 </SectionLabel>
                 {linkAsk ? <Text style={[styles.muted, styles.ask]}>{linkAsk}</Text> : null}
+                {linkCustom ? (
+                  // The board holds the demo goals only, so a goal by name is shown, not added: the user picks the closest below.
+                  <View style={styles.custom} accessibilityLabel={`Your goal: ${linkCustom}`}>
+                    <SelectChip label={linkCustom} on />
+                  </View>
+                ) : null}
                 <ChipWrap>
                   {linkChips.map((g) => (
                     <SelectChip
@@ -299,7 +321,7 @@ export function DropzoneStep() {
                 on={!!text.trim()}
                 onPress={async () => {
                   if (!text.trim()) return;
-                  const guess = await app.services.ai.guessFromText(text);
+                  const guess = await app.services.ai.guessFromText(text, locale);
                   // Text lands without a confirm step, so only a guess we stand behind is added.
                   if (guess.confidence === 'low' || !guess.goalIds.length) {
                     app.showToast(guess.goalIds.length || !guess.note ? 'Not sure which goal that is. Say a bit more.' : guess.note);
@@ -321,7 +343,8 @@ export function DropzoneStep() {
               onPress={async () => {
                 if (voice !== 'idle') return;
                 setVoice('rec');
-                const guess = await app.services.ai.guessFromVoice();
+                const guess = await app.services.ai.guessFromVoice(locale);
+                setVoiceGoals(guess.goalIds);
                 setVoice('done');
                 guess.goalIds.forEach((g) => app.addGoal(g, 'voice'));
               }}
@@ -334,11 +357,13 @@ export function DropzoneStep() {
                 ? 'Tap to record (simulated)'
                 : voice === 'rec'
                   ? 'Listening... 0:02'
-                  : '“Something calm in the mornings, maybe meditation”'}
+                  : `“${VOICE_SAMPLE}”`}
             </Text>
             {voice === 'done' ? (
-              <View style={{ marginTop: 12 }}>
-                <SelectChip label="Meditate every morning" on />
+              <View style={styles.voiceChips}>
+                {voiceGoals.map((g) => (
+                  <SelectChip key={g} label={getGoal(g).title} on />
+                ))}
               </View>
             ) : null}
           </Card>
@@ -394,6 +419,8 @@ const styles = StyleSheet.create({
   plainTitle: { fontSize: 16, lineHeight: 22, color: colors.ink, fontFamily: fonts.sansSemi },
   plainDomain: { fontSize: 12.5, color: colors.muted, fontFamily: fonts.sans },
   ask: { marginBottom: 10 },
+  custom: { flexDirection: 'row', marginBottom: 10 },
+  voiceChips: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 12 },
   dashed: {
     height: 180,
     borderRadius: 20,

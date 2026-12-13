@@ -95,6 +95,24 @@ export type SourceResult = {
   exhausted: boolean;
 };
 
+/**
+ * AI text for the feed, when AI is on (src/services/ai/feedText.ts).
+ *
+ * Every method answers at once, from memory, or not at all: when it has
+ * nothing yet it asks in the background and says "nothing", so the feed is
+ * dealt with the mock text now and picks the AI text up on a later page.
+ * Nothing here returns a promise, on purpose: the feed must never wait.
+ */
+export interface FeedTextSource {
+  /** AI tips for a goal, if they are already here. Otherwise asks once per goal and language, and returns undefined. */
+  tips(goal: GoalInfo, locale: Locale): TipDetail[] | undefined;
+  /**
+   * AI copy for one card, if it is already here. Otherwise, when `mayAsk`, asks
+   * once for that card and says so in `asked` (callers allow a few per page).
+   */
+  copy(goal: GoalInfo, item: Pick<ContentItem, 'type' | 'title' | 'body'>, locale: Locale, mayAsk: boolean): { text?: { title: string; body: string }; asked: boolean };
+}
+
 export interface SourceAdapter {
   /** "youtube", "places", "events", "tips". */
   id: string;

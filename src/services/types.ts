@@ -15,10 +15,14 @@ export type IntentResult = {
   question?: string;
   /** What the guess rests on, in words: `Dance tango: "tango" in the title.` */
   note?: string;
+  /** Goals the AI named that the taxonomy does not have. Shown as a chip by name; the board cannot hold them yet. */
+  custom?: { label: string; /** 0 to 1. */ confidence: number }[];
+  /** Who guessed: the model, or the scorer on the device. */
+  source?: 'ai' | 'local';
 };
 
 export interface IntentService {
-  chipsForDrop(drop: Drop | DropInput, context?: { areas?: LifeArea[] }): Promise<IntentResult>;
+  chipsForDrop(drop: Drop | DropInput, context?: { areas?: LifeArea[]; locale?: 'en' | 'es' }): Promise<IntentResult>;
 }
 
 export interface UnfurlService {
