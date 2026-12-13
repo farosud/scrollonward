@@ -19,6 +19,21 @@ const DAY_MS = 86_400_000;
 
 export const NO_SUBSCRIPTION: SubscriptionState = { status: 'none' };
 
+function isDate(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+}
+
+/** Whether something read from storage is a whole, well-formed state. */
+export function isSubscriptionState(value: unknown): value is SubscriptionState {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const s = value as Record<string, unknown>;
+  if (s.status === 'none') return true;
+  if (!PLAN_IDS.includes(s.planId as PlanId)) return false;
+  if (s.status === 'trial') return isDate(s.startedAt) && isDate(s.trialEndsAt);
+  if (s.status === 'active') return isDate(s.startedAt) && isDate(s.renewsAt);
+  return s.status === 'expired' && isDate(s.expiredAt);
+}
+
 export function addDays(now: number, days: number): string {
   return new Date(now + days * DAY_MS).toISOString();
 }
