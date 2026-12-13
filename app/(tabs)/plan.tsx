@@ -5,6 +5,7 @@ import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { PlusGate } from '@/src/components/paywall/PlusGate';
 import { Toast } from '@/src/components/ui/primitives';
 import { TYPE_LABEL } from '@/src/data/content';
 import { TANGO_MILESTONES, genericMilestones, getGoal } from '@/src/data/goals';
@@ -66,6 +67,13 @@ function milestonesFor(id: GoalId): [string, string][] {
 }
 
 export default function PlanScreen() {
+  const app = useApp();
+  // The weekly plan is part of Plus. Free users get a calm way in, not a dead end.
+  if (!app.can('plan')) return <PlusGate feature="plan" />;
+  return <Plan />;
+}
+
+function Plan() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const app = useApp();

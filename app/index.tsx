@@ -24,11 +24,12 @@ export default function Index() {
   }
 
   if (app.phase === 'paywall') {
-    return <PaywallScreen mode="paywall" />;
+    return <PaywallScreen mode="paywall" source="onboarding" />;
   }
 
+  // Closing the onboarding paywall shows the softer offer once.
   if (app.phase === 'winback') {
-    return <PaywallScreen mode="winback" />;
+    return <PaywallScreen mode="winback" source="onboarding" />;
   }
 
   return <Splash />;

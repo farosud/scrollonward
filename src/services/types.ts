@@ -1,11 +1,13 @@
 /** The interfaces every outside service sits behind. Screens only see these. */
 import type { CardType, Drop, DropInput, FeedPage, GoalId, LifeArea, Place } from '@/src/domain';
 import type { FeedItem } from '@/src/data/feed';
-import type { GoalId as DemoGoalId, PlanId, Region, SubscriptionStatus } from '@/src/types';
+import type { GoalId as DemoGoalId } from '@/src/types';
 
-import type { BackendService } from './backend/service';
 import type { AiGoalService } from './ai/types';
-import type { PlanOffer } from './subscriptions';
+import type { AnalyticsService } from './analytics/types';
+import type { BackendService } from './backend/service';
+import type { PurchasesService } from './purchases/types';
+import type { SelfieService } from './selfie/types';
 import type { Unfurled } from './unfurl/parse';
 
 export type IntentChip = { goalId: GoalId; /** 0 to 1. */ confidence: number };
@@ -63,20 +65,6 @@ export interface PlacesService {
   nearby(req: { goalId: GoalId; city: string; limit?: number }): Promise<Place[]>;
 }
 
-export interface ImageGenService {
-  futureYou(req: { goalIds: DemoGoalId[] }): Promise<{ goalId: DemoGoalId; image: number }[]>;
-}
-
-export interface PurchasesService {
-  offerings(region: Region): { packages: PlanOffer[]; winback: PlanOffer };
-  purchase(plan: PlanId, region: Region): Promise<SubscriptionStatus>;
-  restore(): Promise<SubscriptionStatus | null>;
-}
-
-export interface AnalyticsService {
-  track(event: string, props?: Record<string, string | number | boolean>): void;
-}
-
 export type Services = {
   /** Goal guessing, card copy and tips: Gemini behind the `ai` Edge Function when it is on, the local scorer and mocks otherwise. */
   ai: AiGoalService;
@@ -84,11 +72,14 @@ export type Services = {
   unfurl: UnfurlService;
   content: FeedContentService;
   places: PlacesService;
-  imageGen: ImageGenService;
+  /** Selfie photos and the future-you pictures made from them (src/services/selfie). A mock. */
+  selfie: SelfieService;
+  /** The store, shaped like RevenueCat (src/services/purchases). A mock store until the SDK is in. */
   purchases: PurchasesService;
+  /** Product events from the typed catalogue (src/services/analytics). Console or no-op. */
   analytics: AnalyticsService;
   /** Account and sync (Supabase). A local-only no-op when not configured. */
   backend: BackendService;
 };
 
-export type { BackendService };
+export type { AnalyticsService, BackendService, PurchasesService, SelfieService };

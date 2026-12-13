@@ -25,6 +25,7 @@ export function sampleState(): Persisted {
     selfieConsent: true,
     futureYouOn: false,
     futureYouReady: true,
+    futureYouGoals: ['tango', 'paris', 'run'],
     feel: 'Longer lessons, calm',
     moreOf: ['Events'],
     tastes: ['Lessons', 'Local places'],
@@ -34,7 +35,7 @@ export function sampleState(): Persisted {
     notif: false,
     region: 'AR',
     selectedPlan: 'monthly',
-    subscription: { kind: 'none' },
+    subscription: { status: 'none' },
     planItems: [
       { id: 'p0', title: 'Book a beginner class, Thu 20:00', goal: 'tango', done: true },
       { id: 'lesson:run:3', title: 'Watch: your first 5 km', goal: 'run', done: false },

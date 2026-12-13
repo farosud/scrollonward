@@ -27,7 +27,7 @@ const other: Persisted = {
   city: 'Lima',
   goalIds: ['cook'],
   board: [tile('cook')],
-  subscription: { kind: 'active', plan: 'monthly', renewsAt: 'Jan 1, 2027' },
+  subscription: { status: 'active', planId: 'monthly', startedAt: '2026-12-02T12:00:00.000Z', renewsAt: '2027-01-01T12:00:00.000Z' },
   less: { gone: true },
   didIt: { gone: true },
 };
@@ -72,8 +72,8 @@ describe('state to rows and back', () => {
   });
 
   it('keeps the subscription out of the rows: the app never writes it', () => {
-    const state: Persisted = { ...sampleState(), subscription: { kind: 'trial', plan: 'annual', endsAt: 'Dec 20, 2026' } };
-    expect(JSON.stringify(toRows(state))).not.toMatch(/Dec 20|endsAt|subscription/);
+    const state: Persisted = { ...sampleState(), subscription: { status: 'trial', planId: 'annual', startedAt: '2026-12-13T12:00:00.000Z', trialEndsAt: '2026-12-20T12:00:00.000Z' } };
+    expect(JSON.stringify(toRows(state))).not.toMatch(/2026-12-20|trialEndsAt|subscription/);
   });
 });
 
@@ -94,7 +94,7 @@ describe('profiles', () => {
       progress: { phase: 'app', onboardingStep: 'trial' },
     });
     expect(Object.keys((profile.data as { prefs: object }).prefs).sort()).toEqual(
-      ['avoid', 'didIt', 'feel', 'futureYouOn', 'futureYouReady', 'localCards', 'moreOf', 'notif', 'remDays', 'remTime', 'selectedPlan', 'selfieConsent', 'selfieShots', 'tastes'],
+      ['avoid', 'didIt', 'feel', 'futureYouGoals', 'futureYouOn', 'futureYouReady', 'localCards', 'moreOf', 'notif', 'remDays', 'remTime', 'selectedPlan', 'selfieConsent', 'selfieShots', 'tastes'],
     );
   });
 

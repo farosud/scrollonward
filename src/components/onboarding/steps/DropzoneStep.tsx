@@ -7,6 +7,8 @@ import { GOALS, getGoal } from '@/src/data/goals';
 import { Images } from '@/src/data/images';
 import { byId } from '@/src/data/taxonomy';
 import { VOICE_SAMPLE } from '@/src/services/ai';
+import type { AnalyticsEvents } from '@/src/services/analytics/events';
+import { track } from '@/src/services/analytics/track';
 import { demoPick } from '@/src/services/intent/demo';
 import { getServices } from '@/src/services/registry';
 import type { Unfurled } from '@/src/services/unfurl/parse';
@@ -32,6 +34,8 @@ import {
 } from '../ui';
 
 const TABS: DropKind[] = ['link', 'photo', 'text', 'voice'];
+
+type Guessed = AnalyticsEvents['goal_added'];
 
 /**
  * The preview of a dropped link. A real preview keeps the meta line over its
@@ -89,6 +93,8 @@ export function DropzoneStep() {
   /** A goal the AI named that is not in the taxonomy: shown by name, as a chip of its own. */
   const [linkCustom, setLinkCustom] = useState<string | null>(null);
   const [linkCard, setLinkCard] = useState<Unfurled | null>(null);
+  /** How the link was read, for analytics when its goal is added. */
+  const [linkRead, setLinkRead] = useState<Pick<Guessed, 'band' | 'guess_source'>>({ band: 'low', guess_source: 'local' });
   const [photoState, setPhotoState] = useState<'idle' | 'reading' | 'ready'>('idle');
   const [photoPick, setPhotoPick] = useState<GoalId[]>(['paris']);
   const [text, setText] = useState('');
@@ -100,7 +106,7 @@ export function DropzoneStep() {
   const readLink = async (url: string) => {
     setLinkUrl(url);
     setLinkState('reading');
-    const { unfurl, intent, analytics } = getServices();
+    const { unfurl, intent } = getServices();
     // Real title and thumbnail where the source allows it, a clean card from the URL otherwise.
     const card = await unfurl.unfurl(url);
     // Through the registry: Gemini when AI is on, the local guesser when it is off or does not answer.
@@ -121,7 +127,9 @@ export function DropzoneStep() {
     const named = result.custom?.[0];
     const custom = named && named.confidence >= (result.chips[0]?.confidence ?? 0) ? named.label : null;
     const sure = result.band !== 'low' && pick.goalIds.length > 0 && !pick.unmapped && !custom;
-    analytics.track('link_unfurled', { provider: card.provider, source: card.source, quality: card.quality, band: result.band, guess: result.source ?? 'local' });
+    // What kind of link it was and how sure the guess is. Never the URL or its title.
+    track('link_unfurled', { provider: card.provider, source: card.source, quality: card.quality, band: result.band, guess_source: result.source ?? 'local' });
+    setLinkRead({ band: result.band, guess_source: result.source ?? 'local' });
     setLinkCard(card);
     setLinkCustom(custom);
     if (sure) {
@@ -142,6 +150,12 @@ export function DropzoneStep() {
       );
     }
     setLinkState('ready');
+  };
+
+  /** Adds a goal from a drop and counts it. A goal already on the board is neither added nor counted. */
+  const addFromDrop = (goalId: GoalId, source: DropKind, read: Pick<Guessed, 'band' | 'guess_source'>) => {
+    if (!app.goalIds.includes(goalId)) track('goal_added', { source, goal_id: goalId, ...read });
+    app.addGoal(goalId, source);
   };
 
   const linkAdded = !!linkGoal && app.goalIds.includes(linkGoal);
@@ -230,7 +244,7 @@ export function DropzoneStep() {
                       disabled={!linkGoal}
                       onPress={() => {
                         if (!linkGoal) return;
-                        app.addGoal(linkGoal, 'link');
+                        addFromDrop(linkGoal, 'link', linkRead);
                         app.showToast(`${getGoal(linkGoal).title} added to your board`);
                       }}
                     />
@@ -289,7 +303,8 @@ export function DropzoneStep() {
                           label="Add to my board"
                           disabled={photoPick.length === 0}
                           onPress={() => {
-                            photoPick.forEach((g) => app.addGoal(g, 'photo'));
+                            // The sample photo is a fixture: nothing read it.
+                            photoPick.forEach((g) => addFromDrop(g, 'photo', { band: 'medium', guess_source: 'mock' }));
                             app.showToast('Added to your board');
                           }}
                         />
@@ -327,7 +342,7 @@ export function DropzoneStep() {
                     app.showToast(guess.goalIds.length || !guess.note ? 'Not sure which goal that is. Say a bit more.' : guess.note);
                     return;
                   }
-                  guess.goalIds.forEach((g) => app.addGoal(g, 'text'));
+                  guess.goalIds.forEach((g) => addFromDrop(g, 'text', { band: guess.confidence, guess_source: guess.source ?? 'local' }));
                   app.showToast('Added to your board');
                 }}
               />
@@ -346,7 +361,7 @@ export function DropzoneStep() {
                 const guess = await app.services.ai.guessFromVoice(locale);
                 setVoiceGoals(guess.goalIds);
                 setVoice('done');
-                guess.goalIds.forEach((g) => app.addGoal(g, 'voice'));
+                guess.goalIds.forEach((g) => addFromDrop(g, 'voice', { band: guess.confidence, guess_source: guess.source ?? 'local' }));
               }}
               style={[styles.mic, voice === 'rec' && { backgroundColor: '#e8463a' }]}
             >

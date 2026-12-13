@@ -100,6 +100,7 @@ export function profileData(state: Persisted): ProfileData {
       selfieConsent: state.selfieConsent,
       futureYouOn: state.futureYouOn,
       futureYouReady: state.futureYouReady,
+      futureYouGoals: [...state.futureYouGoals],
       feel: state.feel,
       moreOf: [...state.moreOf],
       tastes: [...state.tastes],
@@ -238,6 +239,8 @@ function profileFields(data: ProfileData, base: Persisted): Partial<Persisted> {
     selfieConsent: bool(prefs.selfieConsent, base.selfieConsent),
     futureYouOn: bool(prefs.futureYouOn, base.futureYouOn),
     futureYouReady: bool(prefs.futureYouReady, base.futureYouReady),
+    // A row from a build that did not store these keeps what the device has; if that is nothing, `migrate` fills in the pictures that build showed.
+    futureYouGoals: strings(prefs.futureYouGoals, base.futureYouGoals) as Persisted['futureYouGoals'],
     feel: str(prefs.feel, base.feel) as Persisted['feel'],
     moreOf: strings(prefs.moreOf, base.moreOf),
     tastes: strings(prefs.tastes, base.tastes),

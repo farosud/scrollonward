@@ -15,6 +15,7 @@ import { useEffect } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import 'react-native-reanimated';
 
+import { ScreenTracker } from '@/src/components/ScreenTracker';
 import { SplashView } from '@/src/components/Splash';
 import { AppProvider, HydrationGate } from '@/src/state/AppContext';
 import { colors } from '@/src/theme/colors';
@@ -46,6 +47,8 @@ export default function RootLayout() {
   return (
     <AppProvider>
       <StatusBar style="dark" />
+      {/* Analytics: one `screen` per route change. Stateless, so it may sit above the gate. */}
+      <ScreenTracker />
       {/* No screen mounts, and so none reads stored state, until it has loaded. */}
       <HydrationGate fallback={<SplashView />}>
         <Stack
@@ -57,6 +60,8 @@ export default function RootLayout() {
         >
           <Stack.Screen name="index" />
           <Stack.Screen name="(tabs)" />
+          {/* The paywall opened from a locked tab or from Profile. Onboarding's own is part of "index". */}
+          <Stack.Screen name="paywall" />
         </Stack>
       </HydrationGate>
     </AppProvider>

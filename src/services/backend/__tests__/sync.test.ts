@@ -789,7 +789,7 @@ describe('one run at a time', () => {
 describe('subscription', () => {
   it('reads the user\'s row and never writes the table', async () => {
     const server = createFakeSupabase();
-    const phone = device(server, { state: { ...sampleState(), subscription: { kind: 'trial', plan: 'annual', endsAt: 'Dec 20, 2026' } } });
+    const phone = device(server, { state: { ...sampleState(), subscription: { status: 'trial', planId: 'annual', startedAt: '2026-12-13T09:30:00.000Z', trialEndsAt: '2026-12-20T09:30:00.000Z' } } });
     await phone.open();
     expect(phone.status().subscription).toBeNull();
 
@@ -798,12 +798,12 @@ describe('subscription', () => {
     await phone.engine.sync();
     expect(phone.status().subscription).toMatchObject({ user_id: 'user-1', status: 'trial', plan_id: 'annual' });
 
-    await phone.editAndPush({ selectedPlan: 'annual', subscription: { kind: 'none' } });
+    await phone.editAndPush({ selectedPlan: 'annual', subscription: { status: 'none' } });
     await phone.engine.sync();
     expect(server.calls.filter((call) => call.table === 'subscription_status' && call.op !== 'select')).toEqual([]);
     expect(server.rows('subscription_status').find((row) => row.user_id === 'user-1')).toMatchObject({ status: 'trial' });
     // The local subscription is not a synced field either.
-    expect(JSON.stringify(writes(server))).not.toContain('Dec 20');
+    expect(JSON.stringify(writes(server))).not.toMatch(/T09:30:00|trialEndsAt/);
   });
 });
 

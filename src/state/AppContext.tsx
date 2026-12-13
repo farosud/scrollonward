@@ -4,17 +4,21 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { ONBOARDING_STEPS } from '@/src/data/onboarding';
+import { canUse, resolveSubscription, type Feature, type SubscriptionState } from '@/src/domain';
 import { defaults, migrate, type Persisted } from '@/src/state/schema';
 import { clearState, createWriter, loadState } from '@/src/state/storage';
 import { mockAi } from '@/src/services/ai';
-import { mockImages } from '@/src/services/images';
+import { clearAnonymousId, getAnonymousId, traitsFor } from '@/src/services/analytics/identity';
+import { identifyUser, resetAnalytics } from '@/src/services/analytics/track';
+import { subscriptionFromCustomerInfo } from '@/src/services/purchases/entitlement';
+import type { CustomerInfo } from '@/src/services/purchases/types';
 import { getServices } from '@/src/services/registry';
-import { mockSubscriptions } from '@/src/services/subscriptions';
 import type {
   AppPhase,
   BoardItem,
@@ -26,13 +30,20 @@ import type {
   Region,
   SavedItem,
   ScrollFeel,
-  SubscriptionStatus,
 } from '@/src/types';
 
 type AppContextValue = Persisted & {
   /** Primary language: first of `languages`. Kept for callers that want one. */
   language: string;
   hydrated: boolean;
+  /** Plus is on: a trial or an active plan. Screens gate with `can`, not with this. */
+  isPro: boolean;
+  /** The one gate: `app.can('feed')`. Free and Plus features are listed in src/domain/access.ts. */
+  can: (feature: Feature) => boolean;
+  /** Stores what the store answered after a purchase or a restore. Returns the new state. */
+  applyCustomerInfo: (info: CustomerInfo) => SubscriptionState;
+  /** Asks the store what the user owns (cheap, works offline) and brings the stored copy up to date. */
+  refreshSubscription: () => Promise<void>;
   toast: string;
   showToast: (msg: string) => void;
   setPhase: (p: AppPhase) => void;
@@ -54,7 +65,10 @@ type AppContextValue = Persisted & {
   setSelfieShots: (n: number | ((n: number) => number)) => void;
   setSelfieConsent: (v: boolean) => void;
   setFutureYouOn: (v: boolean) => void;
-  setFutureYouReady: (v: boolean) => void;
+  /** The future-you pictures are made: remembers which goals they are for. */
+  setFutureYou: (goalIds: GoalId[]) => void;
+  /** Forgets the photos, the consent and the pictures. The "show future me" preference stays. */
+  clearFutureYou: () => void;
   setFeel: (v: ScrollFeel) => void;
   toggleMoreOf: (v: string) => void;
   toggleTaste: (v: string) => void;
@@ -64,7 +78,6 @@ type AppContextValue = Persisted & {
   setNotif: (v: boolean) => void;
   setRegion: (v: Region) => void;
   setSelectedPlan: (v: PlanId) => void;
-  setSubscription: (v: SubscriptionStatus) => void;
   setPlanItems: (v: PlanItem[] | ((p: PlanItem[]) => PlanItem[])) => void;
   toggleSave: (item: SavedItem) => void;
   isSaved: (id: string) => boolean;
@@ -73,10 +86,9 @@ type AppContextValue = Persisted & {
   markDidIt: (id: string) => void;
   markLess: (id: string) => void;
   resetDemo: () => void;
+  /** The demo drop flow's guesser. Everything else goes through `getServices()`. */
   services: {
     ai: typeof mockAi;
-    subscriptions: typeof mockSubscriptions;
-    images: typeof mockImages;
   };
 };
 
@@ -86,6 +98,11 @@ function toggleIn(arr: string[], v: string): string[] {
   return arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
 }
 
+/** The same state back when the subscription did not change, so nothing is written or synced for nothing. */
+function withSubscription(state: Persisted, next: SubscriptionState): Persisted {
+  return JSON.stringify(next) === JSON.stringify(state.subscription) ? state : { ...state, subscription: next };
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<Persisted>(defaults);
   const [hydrated, setHydrated] = useState(false);
@@ -93,17 +110,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const [writer] = useState(createWriter);
 
+  const latest = useRef(state);
+  useEffect(() => {
+    latest.current = state;
+  });
+
+  /** Counts answers from the store, so a slow refresh never overwrites a purchase that finished after it started. */
+  const storeAnswers = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const applyCustomerInfo = useCallback((info: CustomerInfo) => {
+    storeAnswers.current += 1;
+    const next = subscriptionFromCustomerInfo(info, latest.current.subscription, Date.now());
+    setState((s) => withSubscription(s, next));
+    return next;
+  }, []);
+
+  const refreshSubscription = useCallback(async () => {
+    const mine = ++storeAnswers.current;
+    let info: CustomerInfo | null = null;
+    try {
+      info = await getServices().purchases.getCustomerInfo();
+    } catch {
+      // No answer from the store: the stored copy stands, moved on by the clock.
+    }
+    if (!mounted.current || mine !== storeAnswers.current) return;
+    setState((s) => {
+      const now = Date.now();
+      return withSubscription(s, info ? subscriptionFromCustomerInfo(info, s.subscription, now) : resolveSubscription(s.subscription, now));
+    });
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     loadState(migrate).then((loaded) => {
       if (cancelled) return;
       setState(loaded);
       setHydrated(true);
+      // The stored copy is on screen at once; the store then confirms or corrects it.
+      void refreshSubscription();
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshSubscription]);
 
   // Debounced writes, flushed when the app goes to the background or the page closes.
   useEffect(() => {
@@ -120,16 +176,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (hydrated) getServices().backend.stateChanged(state);
   }, [state, hydrated]);
 
+  // Analytics identity: one anonymous id and four coarse traits, sent again when a trait changes.
+  const [identity, setIdentity] = useState(0);
+  const traits = JSON.stringify(traitsFor(state));
+  useEffect(() => {
+    if (!hydrated) return;
+    let cancelled = false;
+    void getAnonymousId().then((id) => {
+      if (!cancelled) identifyUser(id, JSON.parse(traits));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, traits, identity]);
+
   useEffect(() => {
     const flush = () => void writer.flush();
-    const sub = AppState.addEventListener('change', (s) => (s === 'active' ? undefined : flush()));
+    // Back in the foreground: the plan may have changed in the store's own settings.
+    const sub = AppState.addEventListener('change', (s) => (s === 'active' ? void refreshSubscription() : flush()));
     const web = Platform.OS === 'web' && typeof window !== 'undefined';
     if (web) window.addEventListener('pagehide', flush);
     return () => {
       sub.remove();
       if (web) window.removeEventListener('pagehide', flush);
     };
-  }, [writer]);
+  }, [writer, refreshSubscription]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -193,6 +264,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     clearState().catch(() => undefined);
     // Also forgets the sync notes and signs out, so the next start is a new guest.
     void getServices().backend.reset();
+    // The mock store forgets its purchase, so the demo starts free again. A real store has nothing to clear.
+    storeAnswers.current += 1;
+    try {
+      void getServices().purchases.resetForDemo?.()?.catch(() => undefined);
+    } catch {
+      // A store that cannot be cleared is no reason to keep the demo from resetting.
+    }
+    // A new anonymous id: the next events are a new person as far as analytics can tell.
+    resetAnalytics();
+    void clearAnonymousId().then(() => (mounted.current ? setIdentity((n) => n + 1) : undefined));
     showToast('Demo reset');
   }, [showToast, writer]);
 
@@ -201,6 +282,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ...state,
       language: state.languages[0] ?? 'English',
       hydrated,
+      isPro: canUse('feed', state.subscription),
+      can: (feature) => canUse(feature, state.subscription),
+      applyCustomerInfo,
+      refreshSubscription,
       toast,
       showToast,
       setPhase: (p) => patch({ phase: p }),
@@ -232,7 +317,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         })),
       setSelfieConsent: (v) => patch({ selfieConsent: v }),
       setFutureYouOn: (v) => patch({ futureYouOn: v }),
-      setFutureYouReady: (v) => patch({ futureYouReady: v }),
+      setFutureYou: (goalIds) => patch({ futureYouReady: true, futureYouGoals: goalIds }),
+      clearFutureYou: () => patch({ selfieShots: 0, selfieConsent: false, futureYouReady: false, futureYouGoals: [] }),
       setFeel: (v) => patch({ feel: v }),
       toggleMoreOf: (v) => setState((s) => ({ ...s, moreOf: toggleIn(s.moreOf, v) })),
       toggleTaste: (v) => setState((s) => ({ ...s, tastes: toggleIn(s.tastes, v) })),
@@ -242,7 +328,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setNotif: (v) => patch({ notif: v }),
       setRegion: (v) => patch({ region: v }),
       setSelectedPlan: (v) => patch({ selectedPlan: v }),
-      setSubscription: (v) => patch({ subscription: v }),
       setPlanItems: (v) =>
         setState((s) => ({
           ...s,
@@ -270,13 +355,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       resetDemo,
       services: {
         ai: mockAi,
-        subscriptions: mockSubscriptions,
-        images: mockImages,
       },
     }),
     [
       state,
       hydrated,
+      applyCustomerInfo,
+      refreshSubscription,
       toast,
       showToast,
       patch,

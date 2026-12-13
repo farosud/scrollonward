@@ -8,3 +8,10 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 // a configured backend sets them itself (src/services/backend/__tests__/client.test.ts).
 delete process.env.EXPO_PUBLIC_SUPABASE_URL;
 delete process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+
+// The mock store and the mock selfie service run their default scenario ("ok"), whatever the shell
+// has set, and analytics sends nothing, so the suite prints no "[analytics]" lines. A test that
+// wants a scenario or wants to see events builds the service itself and hands it to `setServices`.
+delete process.env.EXPO_PUBLIC_PURCHASES_MOCK;
+delete process.env.EXPO_PUBLIC_SELFIE_MOCK;
+process.env.EXPO_PUBLIC_ANALYTICS = 'off';

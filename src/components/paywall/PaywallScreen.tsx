@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -16,11 +16,27 @@ import { Benefits } from '@/src/components/paywall/Benefits';
 import { BoardFan } from '@/src/components/paywall/BoardFan';
 import { PlanCard } from '@/src/components/paywall/PlanCard';
 import { Timeline } from '@/src/components/paywall/Timeline';
+import { RESTORE_MESSAGES, useOfferings, useRestorePurchases } from '@/src/components/paywall/usePurchases';
 import { Em, Toast } from '@/src/components/ui/primitives';
-import type { PlanOffer } from '@/src/services/subscriptions';
+import { track } from '@/src/services/analytics/track';
+import { hasPlus } from '@/src/services/purchases/entitlement';
+import { paywallOffers, winbackOffers, type OfferRow, type PlanOffer } from '@/src/services/purchases/offers';
+import { PurchasesError, isPurchasesError, type CustomerInfo, type PurchasesErrorCode } from '@/src/services/purchases/types';
+import { getServices } from '@/src/services/registry';
 import { useApp } from '@/src/state/AppContext';
 import { colors, fonts } from '@/src/theme/colors';
-import type { PlanId, Region } from '@/src/types';
+import type { Region } from '@/src/types';
+
+/** Where the paywall was opened from. Only onboarding leads on to the win-back. */
+export type PaywallSource = 'onboarding' | 'gate' | 'profile';
+
+/** What the person reads when a purchase did not go through. Nothing was charged, and it says so. */
+const FAILURE: Record<Exclude<PurchasesErrorCode, 'cancelled'>, string> = {
+  network: 'The store did not answer. Nothing was charged.',
+  store_problem: 'The store could not finish this right now. Nothing was charged.',
+  already_purchased: 'This plan is already on your account. Restore purchases brings it back.',
+  unknown: 'That did not go through. Nothing was charged.',
+};
 
 const REGIONS: { id: Region; label: string; a11y: string }[] = [
   { id: 'US', label: 'US', a11y: 'Show United States prices' },
@@ -51,66 +67,145 @@ function badgeFor(offer: PlanOffer): string | undefined {
   return offer.badge;
 }
 
-export function PaywallScreen({ mode }: { mode: 'paywall' | 'winback' }) {
+/**
+ * The paywall. Plans and prices come from the store's offerings for the region,
+ * a purchase goes through the store, and the entitlement it answers with is
+ * what the app stores. `onClose` and `onDone` are for a paywall opened from
+ * inside the app (a gate, Profile): without them it is the onboarding paywall,
+ * which leads to the win-back once and then into the app.
+ */
+export function PaywallScreen({
+  mode,
+  source = 'onboarding',
+  onClose,
+  onDone,
+}: {
+  mode: 'paywall' | 'winback';
+  source?: PaywallSource;
+  onClose?: () => void;
+  onDone?: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const app = useApp();
-  const offers =
-    mode === 'winback'
-      ? [app.services.subscriptions.getWinbackOffer(app.region)]
-      : app.services.subscriptions.getOffers(app.region);
-  const [buying, setBuying] = useState<'confirm' | 'busy' | 'done' | ''>('');
+  const { offerings, status: plansStatus, reload } = useOfferings(app.region);
+  const rows: OfferRow[] = mode === 'winback' ? winbackOffers(offerings, app.region) : paywallOffers(offerings, app.region);
+  const [buying, setBuying] = useState<'confirm' | 'busy' | 'done' | 'error' | ''>('');
+  const [failure, setFailure] = useState('');
+  const restorer = useRestorePurchases();
 
-  const selected =
-    mode === 'winback'
-      ? offers[0]
-      : offers.find((o) => o.id === app.selectedPlan) ?? offers[0];
+  const row: OfferRow | undefined = mode === 'winback' ? rows[0] : (rows.find((r) => r.offer.id === app.selectedPlan) ?? rows[0]);
+  const selected = row?.offer;
 
   const futureYou = app.futureYouReady && app.futureYouOn;
   // On short screens the plan cards scroll with the page so the sheet stays small.
   const plansInSheet = height >= 720;
 
-  const buy = () => setBuying('confirm');
-  const confirmBuy = async () => {
-    setBuying('busy');
-    const status = await app.services.subscriptions.purchase(
-      selected.id,
-      app.region,
-    );
-    app.setSubscription(status);
+  // Nothing from a purchase that ends after the screen is gone may touch it.
+  const mounted = useRef(true);
+  const doneTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (doneTimer.current) clearTimeout(doneTimer.current);
+    };
+  }, []);
+
+  const shownIn = useRef(app.region);
+  useEffect(() => {
+    track('paywall_shown', { mode, source, region: shownIn.current });
+  }, [mode, source]);
+
+  const finish = () => {
+    if (onDone) onDone();
+    else app.setPhase('app');
+  };
+
+  /** The store said yes: keep the entitlement, count it, then move on. */
+  const succeed = (customerInfo: CustomerInfo, bought: OfferRow | null) => {
+    const state = app.applyCustomerInfo(customerInfo);
+    if (bought) {
+      const { product } = bought.pkg;
+      if (state.status === 'trial') {
+        track('trial_started', { plan: bought.offer.id, trial_days: bought.offer.trialDays, region: app.region, price: product.price });
+      }
+      track('purchase_completed', { plan: bought.offer.id, region: app.region, price: product.price, currency: product.currencyCode });
+    }
+    if (!mounted.current) return;
     setBuying('done');
-    setTimeout(() => {
+    doneTimer.current = setTimeout(() => {
       setBuying('');
-      app.setPhase('app');
+      finish();
     }, 1000);
   };
 
+  const buy = () => {
+    if (row) setBuying('confirm');
+  };
+  const confirmBuy = async () => {
+    if (!row) return;
+    const buyingRow = row;
+    const plan = buyingRow.offer.id;
+    setBuying('busy');
+    try {
+      const { customerInfo } = await getServices().purchases.purchasePackage(buyingRow.pkg);
+      succeed(customerInfo, buyingRow);
+    } catch (e) {
+      const error = isPurchasesError(e) ? e : new PurchasesError('unknown');
+      if (error.userCancelled) {
+        // Closing the store sheet is a choice, not a failure: back to the plans, no message.
+        track('purchase_cancelled', { plan });
+        if (mounted.current) setBuying('');
+        return;
+      }
+      const code = error.code as Exclude<PurchasesErrorCode, 'cancelled'>;
+      track('purchase_failed', { plan, code });
+      // The account already owns this plan: nothing to buy, they are in.
+      if (code === 'already_purchased' && error.customerInfo && hasPlus(error.customerInfo)) {
+        succeed(error.customerInfo, null);
+        return;
+      }
+      if (!mounted.current) return;
+      setFailure(FAILURE[code] ?? FAILURE.unknown);
+      setBuying('error');
+    }
+  };
+  const cancelBuy = () => {
+    if (selected) track('purchase_cancelled', { plan: selected.id });
+    setBuying('');
+  };
+
   const close = () => {
-    if (mode === 'paywall') {
+    track('paywall_closed', { mode });
+    if (onClose) {
+      onClose();
+    } else if (mode === 'paywall') {
       app.setPhase('winback');
     } else {
-      // Soft close still lets them into the app for the demo board-only free tier
+      // Soft close still lets them into the app: the board, drops and Explore are free.
       app.setPhase('app');
       app.showToast('Board stays free. Scroll needs Plus.');
     }
   };
 
   const restore = async () => {
-    const restored = await app.services.subscriptions.restore();
-    app.showToast(
-      restored
-        ? 'Purchases restored'
-        : 'Restore purchases (simulated): nothing to restore',
-    );
+    const outcome = await restorer.restore();
+    if (!outcome) return;
+    app.showToast(RESTORE_MESSAGES[outcome]);
+    if (outcome === 'restored' && mounted.current) finish();
   };
 
-  const plans = (
+  const plans = rows.length ? (
     <View accessibilityRole="radiogroup" style={styles.plans}>
-      {offers.map((o) => (
+      {rows.map(({ offer: o }) => (
         <PlanCard
           key={o.id}
-          on={selected.id === o.id}
-          onPress={() => app.setSelectedPlan(o.id as PlanId)}
+          on={selected?.id === o.id}
+          onPress={() => {
+            app.setSelectedPlan(o.id);
+            track('plan_selected', { plan: o.id });
+          }}
           title={o.title}
           price={o.priceLabel}
           note={o.note}
@@ -118,12 +213,24 @@ export function PaywallScreen({ mode }: { mode: 'paywall' | 'winback' }) {
         />
       ))}
     </View>
+  ) : plansStatus === 'error' ? (
+    <View style={styles.plansState}>
+      <Text style={styles.plansStateText}>The plans did not load.</Text>
+      <Pressable onPress={reload} accessibilityRole="button" accessibilityLabel="Try loading the plans again" hitSlop={6}>
+        <Text style={styles.link}>Try again</Text>
+      </Pressable>
+    </View>
+  ) : (
+    <View style={styles.plansState} accessibilityRole="progressbar" accessibilityLabel="Loading plans">
+      <ActivityIndicator color={colors.ink} />
+      <Text style={styles.plansStateText}>Loading plans...</Text>
+    </View>
   );
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 6 }]}>
       <View style={styles.topRow}>
-        {mode === 'paywall' ? (
+        {mode === 'paywall' && source === 'onboarding' ? (
           <Pressable
             onPress={() => app.setPhase('onboarding')}
             accessibilityRole="button"
@@ -202,7 +309,7 @@ export function PaywallScreen({ mode }: { mode: 'paywall' | 'winback' }) {
             />
           </View>
 
-          {selected.trialDays ? (
+          {selected?.trialDays ? (
             <View style={styles.trialCard}>
               <Text style={styles.cardLabel}>
                 HOW YOUR {selected.trialDays}-DAY FREE TRIAL WORKS
@@ -219,13 +326,15 @@ export function PaywallScreen({ mode }: { mode: 'paywall' | 'winback' }) {
 
           {!plansInSheet ? <View style={styles.plansInline}>{plans}</View> : null}
 
-          <Text style={styles.legal}>
-            {selected.trialDays
-              ? `Free for ${selected.trialDays} days, then ${selected.priceLabel}. `
-              : `${selected.priceLabel}. `}
-            Renews automatically unless cancelled at least 24 hours before the end of the
-            period. Manage or cancel any time in your App Store settings.
-          </Text>
+          {selected ? (
+            <Text style={styles.legal}>
+              {selected.trialDays
+                ? `Free for ${selected.trialDays} days, then ${selected.priceLabel}. `
+                : `${selected.priceLabel}. `}
+              Renews automatically unless cancelled at least 24 hours before the end of the
+              period. Manage or cancel any time in your App Store settings.
+            </Text>
+          ) : null}
         </View>
       </ScrollView>
 
@@ -233,32 +342,38 @@ export function PaywallScreen({ mode }: { mode: 'paywall' | 'winback' }) {
         <View style={styles.column}>
           {plansInSheet ? plans : null}
 
-          <View style={styles.reassure}>
-            <Ionicons name="shield-checkmark" size={15} color="#1f7a4d" />
-            <Text style={styles.reassureText}>
-              {selected.trialDays ? 'No payment due now' : 'Cancel anytime'}
-            </Text>
-          </View>
+          {selected ? (
+            <>
+              <View style={styles.reassure}>
+                <Ionicons name="shield-checkmark" size={15} color="#1f7a4d" />
+                <Text style={styles.reassureText}>
+                  {selected.trialDays ? 'No payment due now' : 'Cancel anytime'}
+                </Text>
+              </View>
 
-          <Pressable
-            onPress={buy}
-            accessibilityRole="button"
-            accessibilityLabel={`${ctaLabel(selected)}. ${termsLine(selected)}`}
-            testID="paywall-cta"
-            style={({ pressed }) => [styles.cta, pressed && { opacity: 0.86 }]}
-          >
-            <Text style={styles.ctaText}>{ctaLabel(selected)}</Text>
-          </Pressable>
-          <Text style={styles.terms}>{termsLine(selected)}</Text>
+              <Pressable
+                onPress={buy}
+                accessibilityRole="button"
+                accessibilityLabel={`${ctaLabel(selected)}. ${termsLine(selected)}`}
+                testID="paywall-cta"
+                style={({ pressed }) => [styles.cta, pressed && { opacity: 0.86 }]}
+              >
+                <Text style={styles.ctaText}>{ctaLabel(selected)}</Text>
+              </Pressable>
+              <Text style={styles.terms}>{termsLine(selected)}</Text>
+            </>
+          ) : null}
 
           <View style={styles.links}>
             <Pressable
               onPress={restore}
+              disabled={restorer.status === 'busy'}
               accessibilityRole="button"
               accessibilityLabel="Restore purchases"
+              accessibilityState={{ busy: restorer.status === 'busy' }}
               hitSlop={6}
             >
-              <Text style={styles.link}>Restore purchases</Text>
+              <Text style={styles.link}>{restorer.status === 'busy' ? 'Restoring...' : 'Restore purchases'}</Text>
             </Pressable>
             <Text style={styles.linkDot}>·</Text>
             <Pressable
@@ -299,14 +414,40 @@ export function PaywallScreen({ mode }: { mode: 'paywall' | 'winback' }) {
         visible={!!buying}
         transparent
         animationType="fade"
-        onRequestClose={() => (buying === 'confirm' ? setBuying('') : undefined)}
+        onRequestClose={() => (buying === 'confirm' ? cancelBuy() : buying === 'error' ? setBuying('') : undefined)}
       >
         <View style={styles.modalBg}>
           <View
             style={[styles.modalSheet, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}
           >
             <View style={styles.column}>
-              {buying === 'confirm' ? (
+              {buying === 'error' ? (
+                <View>
+                  <Text style={styles.modalTitle}>That did not go through</Text>
+                  <Text style={styles.modalBody}>{failure}</Text>
+                  <Pressable
+                    onPress={confirmBuy}
+                    accessibilityRole="button"
+                    accessibilityLabel="Try the purchase again"
+                    testID="paywall-retry"
+                    style={({ pressed }) => [
+                      styles.cta,
+                      { marginTop: 18 },
+                      pressed && { opacity: 0.86 },
+                    ]}
+                  >
+                    <Text style={styles.ctaText}>Try again</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setBuying('')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Not now"
+                    style={styles.modalCancel}
+                  >
+                    <Text style={styles.modalCancelText}>Not now</Text>
+                  </Pressable>
+                </View>
+              ) : buying === 'confirm' && selected ? (
                 <View>
                   <View style={styles.demoTag}>
                     <Text style={styles.demoTagText}>DEMO PURCHASE, NO CHARGE</Text>
@@ -332,7 +473,7 @@ export function PaywallScreen({ mode }: { mode: 'paywall' | 'winback' }) {
                     <Text style={styles.ctaText}>Confirm (simulated)</Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => setBuying('')}
+                    onPress={cancelBuy}
                     accessibilityRole="button"
                     accessibilityLabel="Cancel purchase"
                     style={styles.modalCancel}
@@ -340,7 +481,7 @@ export function PaywallScreen({ mode }: { mode: 'paywall' | 'winback' }) {
                     <Text style={styles.modalCancelText}>Cancel</Text>
                   </Pressable>
                 </View>
-              ) : buying === 'busy' ? (
+              ) : buying === 'busy' || buying === 'confirm' ? (
                 <View style={styles.modalState}>
                   <ActivityIndicator color={colors.ink} />
                   <Text style={styles.modalBody}>Processing...</Text>
@@ -446,6 +587,8 @@ const styles = StyleSheet.create({
   },
   plansInline: { marginTop: 22 },
   plans: { gap: 10 },
+  plansState: { alignItems: 'center', gap: 8, paddingVertical: 18 },
+  plansStateText: { fontFamily: fonts.sans, fontSize: 14, lineHeight: 20, color: colors.muted },
   legal: {
     fontSize: 12,
     color: colors.muted,
