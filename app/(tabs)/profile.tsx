@@ -439,7 +439,7 @@ export default function ProfileScreen() {
           <View style={styles.group}>
             <SettingRow
               icon="refresh-circle-outline"
-              label="Reset onboarding"
+              label="Reset demo"
               hint="Clears local demo state and returns to the splash screen"
               danger
               onPress={() => {

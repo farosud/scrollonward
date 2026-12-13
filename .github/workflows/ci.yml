@@ -20,5 +20,7 @@ jobs:
         run: npm run typecheck
       - name: Lint
         run: npm run lint
+      - name: Test
+        run: npm test -- --ci
       - name: Export web
         run: npx expo export --platform web

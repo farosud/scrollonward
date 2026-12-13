@@ -3,8 +3,11 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { MasonryBoard } from '@/src/components/board/MasonryBoard';
-import { getGoal } from '@/src/data/goals';
+import { demoGoalsFor, getGoal } from '@/src/data/goals';
 import { Images } from '@/src/data/images';
+import { getServices } from '@/src/services/registry';
+import type { Unfurled } from '@/src/services/unfurl/parse';
+import { SAMPLE_LINK } from '@/src/services/unfurl/service';
 import { useApp } from '@/src/state/AppContext';
 import { colors, fonts } from '@/src/theme/colors';
 import type { DropKind, GoalId } from '@/src/types';
@@ -26,7 +29,6 @@ import {
 } from '../ui';
 
 const TABS: DropKind[] = ['link', 'photo', 'text', 'voice'];
-const SAMPLE_LINK = 'https://www.instagram.com/reel/C9tAnGo2027/';
 
 export function DropzoneStep() {
   const app = useApp();
@@ -34,6 +36,8 @@ export function DropzoneStep() {
   const [linkUrl, setLinkUrl] = useState('');
   const [linkState, setLinkState] = useState<'idle' | 'reading' | 'ready'>('idle');
   const [linkGoal, setLinkGoal] = useState<GoalId>('tango');
+  const [linkChips, setLinkChips] = useState<GoalId[]>(['tango', 'bando']);
+  const [linkCard, setLinkCard] = useState<Unfurled | null>(null);
   const [photoState, setPhotoState] = useState<'idle' | 'reading' | 'ready'>('idle');
   const [photoPick, setPhotoPick] = useState<GoalId[]>(['paris']);
   const [text, setText] = useState('');
@@ -42,8 +46,23 @@ export function DropzoneStep() {
   const readLink = async (url: string) => {
     setLinkUrl(url);
     setLinkState('reading');
-    const guess = await app.services.ai.guessFromLink(url);
-    setLinkGoal(guess.goalIds[0]);
+    const { unfurl, intent, analytics } = getServices();
+    // Real title and thumbnail where the source allows it, the mock card otherwise.
+    const card = await unfurl.unfurl(url);
+    const result = await intent.chipsForDrop({
+      kind: 'link',
+      url: card.url,
+      provider: card.provider,
+      title: card.title,
+      author: card.author,
+    });
+    let chips = demoGoalsFor(result.chips.map((c) => c.goalId));
+    // Nothing in the title maps to a goal with content yet: offer the demo guess.
+    if (!chips.length) chips = (await app.services.ai.guessFromLink(url)).goalIds;
+    analytics.track('link_unfurled', { provider: card.provider, source: card.source, band: result.band });
+    setLinkCard(card);
+    setLinkChips(chips);
+    setLinkGoal(chips[0]);
     setLinkState('ready');
   };
 
@@ -103,14 +122,20 @@ export function DropzoneStep() {
             {linkState === 'ready' ? (
               <Enter dy={10}>
                 <View style={styles.embed}>
-                  <Text style={styles.embedMeta}>
-                    instagram.com · reel · embed preview (simulated)
+                  <Text style={styles.embedMeta} numberOfLines={2}>
+                    {linkCard && linkCard.source !== 'mock'
+                      ? `${linkCard.siteName ?? linkCard.provider} · ${linkCard.title}`
+                      : 'instagram.com · reel · embed preview (simulated)'}
                   </Text>
-                  <Image source={Images.tangofeet} style={styles.embedImg} contentFit="cover" />
+                  <Image
+                    source={linkCard?.thumbnailUrl ? { uri: linkCard.thumbnailUrl } : Images.tangofeet}
+                    style={styles.embedImg}
+                    contentFit="cover"
+                  />
                 </View>
                 <SectionLabel style={{ marginTop: 20 }}>We think this is</SectionLabel>
                 <ChipWrap>
-                  {(['tango', 'bando'] as GoalId[]).map((g) => (
+                  {linkChips.map((g) => (
                     <SelectChip
                       key={g}
                       label={getGoal(g).title}
