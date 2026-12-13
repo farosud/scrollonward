@@ -4,7 +4,6 @@ import React, {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { AppState, Platform } from 'react-native';
@@ -91,7 +90,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [toast, setToast] = useState('');
 
-  const writer = useRef(createWriter()).current;
+  const [writer] = useState(createWriter);
 
   useEffect(() => {
     let cancelled = false;

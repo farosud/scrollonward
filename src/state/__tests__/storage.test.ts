@@ -3,10 +3,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { defaults, migrate } from '../schema';
 import { LEGACY_KEY, STORAGE_KEY, clearState, createWriter, loadState, saveState } from '../storage';
 
-jest.mock('@react-native-async-storage/async-storage', () =>
-  require('@react-native-async-storage/async-storage/jest/async-storage-mock'),
-);
-
 beforeEach(() => AsyncStorage.clear());
 
 describe('storage', () => {

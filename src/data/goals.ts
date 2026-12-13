@@ -107,3 +107,30 @@ export function genericMilestones(title: string): [string, string][] {
 
 export const PHOTO_CREDITS =
   'Photos via Openverse, CC BY unless noted: tango feet, stage and bandoneon by blmurch; milonga by Wonderlane; studio by minkymonkeymoo; Eiffel Tower by www.alfieianni.com; café by Pat Guiney; zen garden by aperte; trail by Nicholas_T; Andes by In Memoriam: PhillipC; cooking by Epicantus; books by Aaron Burden (CC0). Faces and drawings are illustrated placeholders.';
+
+/** Taxonomy goals that have demo art and content today, and the demo id each maps to. */
+export const TAXONOMY_TO_DEMO: Record<string, GoalId> = {
+  'dance-tango': 'tango',
+  'go-to-a-milonga': 'tango',
+  'visit-paris': 'paris',
+  'learn-french': 'french',
+  'run-10k': 'run',
+  'run-5k': 'run',
+  'meditate-every-morning': 'calm',
+  'hike-aconcagua': 'hike',
+  'go-hiking': 'hike',
+  'pottery-class': 'pottery',
+  'cook-at-home': 'cook',
+  'read-24-books': 'read',
+  'learn-bandoneon': 'bando',
+};
+
+/** Demo goals for a ranked list of taxonomy ids, best first, without repeats. */
+export function demoGoalsFor(taxonomyIds: string[]): GoalId[] {
+  const out: GoalId[] = [];
+  for (const id of taxonomyIds) {
+    const demo = TAXONOMY_TO_DEMO[id];
+    if (demo && !out.includes(demo)) out.push(demo);
+  }
+  return out;
+}
