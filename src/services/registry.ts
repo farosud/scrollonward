@@ -5,11 +5,22 @@
  */
 import { Platform } from 'react-native';
 
+import { createEngineServices } from '@/src/engine/service';
+
 import { createMockAnalytics, mockContent, mockImageGen, mockIntent, mockPlaces, mockPurchases } from './mocks';
 import type { Services } from './types';
 import { createUnfurlService, mockUnfurl } from './unfurl/service';
 
 export function createDefaultServices(): Services {
+  // Lessons and places go live only when their key is set; with no keys nothing touches the network.
+  const engine = createEngineServices({
+    env: {
+      EXPO_PUBLIC_YOUTUBE_API_KEY: process.env.EXPO_PUBLIC_YOUTUBE_API_KEY,
+      EXPO_PUBLIC_GOOGLE_PLACES_API_KEY: process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY,
+    },
+    fallbackContent: mockContent,
+    fallbackPlaces: mockPlaces,
+  });
   return {
     intent: mockIntent,
     // The only real service so far. EXPO_PUBLIC_UNFURL=mock keeps the demo fully offline.
@@ -17,8 +28,8 @@ export function createDefaultServices(): Services {
       process.env.EXPO_PUBLIC_UNFURL === 'mock'
         ? mockUnfurl
         : createUnfurlService({ skip: Platform.OS === 'web' ? ['instagram'] : [] }),
-    content: mockContent,
-    places: mockPlaces,
+    content: engine.content,
+    places: engine.places,
     imageGen: mockImageGen,
     purchases: mockPurchases,
     analytics: createMockAnalytics(),

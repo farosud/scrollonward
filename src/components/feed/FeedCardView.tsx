@@ -220,7 +220,7 @@ function TipCarousel({ item, height, compact }: { item: FeedItem; height: number
     <View>
       <View style={styles.tipHead}>
         <View style={{ flexShrink: 1 }}>
-          <HelpsPill label={`Helps: ${getGoal(item.goal).title}`} />
+          <HelpsPill label={`Helps: ${item.goalName ?? getGoal(item.goal).title}`} />
         </View>
         <Text style={styles.tipCount}>
           {idx + 1} / {tips.length}
@@ -324,8 +324,9 @@ function FeedCardViewBase({
   const g = getGoal(item.goal);
   const type = item.type;
   const photo = PHOTO_TYPES.includes(type);
-  const img = type === 'future' && !showFutureYou ? g.img : item.img;
-  const helps = `Helps: ${g.title}`;
+  const art = item.thumb ? { uri: item.thumb } : item.img;
+  const img = type === 'future' && !showFutureYou ? g.img : art;
+  const helps = `Helps: ${item.goalName ?? g.title}`;
   const roomy = height >= 640;
   // Small phones: trim secondary lines so nothing spills over.
   const compact = height < 560;
@@ -467,7 +468,7 @@ function FeedCardViewBase({
             <Text style={styles.dateTime}>{e?.time}</Text>
           </View>
           <View style={{ flex: 1, gap: 6 }}>
-            <HelpsPill label="This week near you" />
+            <HelpsPill label={item.kicker} />
             <View style={styles.priceRow}>
               <Ionicons name="ticket-outline" size={13} color="rgba(255,255,255,0.85)" />
               <Text style={styles.priceText}>{e?.price} (demo)</Text>

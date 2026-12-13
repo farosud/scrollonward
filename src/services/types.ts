@@ -22,6 +22,28 @@ export interface UnfurlService {
   unfurl(url: string): Promise<Unfurled>;
 }
 
+/** Opaque: pass back what the last page gave you. */
+export type FeedCursor = string;
+
+export type FeedRequest = {
+  /** Demo ids, taxonomy ids or chip text. */
+  goalIds: string[];
+  cursor?: FeedCursor;
+  limit?: number;
+  /** False hides nearby places and events. */
+  local?: boolean;
+  /** Free typed city. Empty means the demo city. */
+  city?: string;
+  /** "en" or "es". */
+  locale?: string;
+};
+
+/** The feed, backed by the content engine (src/engine). Endless: there is always a next cursor. */
+export interface FeedContentService {
+  feedPage(req: FeedRequest): Promise<{ items: FeedItem[]; nextCursor: FeedCursor }>;
+}
+
+/** The first demo sequence (numeric cursor). Kept as the engine service's last resort. */
 export interface ContentService {
   /** Paged and endless: there is always a next cursor. */
   feedPage(req: { goalIds: DemoGoalId[]; cursor?: number; limit?: number; local?: boolean }): Promise<FeedPage | { items: FeedItem[]; nextCursor: number }>;
@@ -48,7 +70,7 @@ export interface AnalyticsService {
 export type Services = {
   intent: IntentService;
   unfurl: UnfurlService;
-  content: ContentService;
+  content: FeedContentService;
   places: PlacesService;
   imageGen: ImageGenService;
   purchases: PurchasesService;
