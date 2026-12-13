@@ -6,8 +6,10 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React from 'react';
+import { Text } from 'react-native';
 
 import FeedScreen from '@/app/(tabs)/feed';
+import ProfileScreen from '@/app/(tabs)/profile';
 import Index from '@/app/index';
 import PaywallRoute from '@/app/paywall';
 import { createMemoryAnalytics, type MemoryAnalytics } from '@/src/services/analytics/adapters';
@@ -16,8 +18,9 @@ import { hasPlus } from '@/src/services/purchases/entitlement';
 import { MOCK_STORE_KEY, createMockPurchases, type PurchasesScenario } from '@/src/services/purchases/mock';
 import { offeringsFor } from '@/src/services/purchases/prices';
 import { resetServices, setServices } from '@/src/services/registry';
+import { useApp } from '@/src/state/AppContext';
 import { defaults, type Persisted } from '@/src/state/schema';
-import { saveState } from '@/src/state/storage';
+import { STORAGE_KEY, saveState } from '@/src/state/storage';
 import { givePlus } from '@/src/testing/purchases';
 import { fakeRouter } from '@/src/testing/router';
 import { createHarness, storedState, type Harness } from '@/src/testing/screens';
@@ -332,6 +335,106 @@ describe('restore purchases', () => {
 });
 
 describe('closing the onboarding paywall', () => {
+  /** The toast is drawn by whichever screen is up: this stands in for the tab the app opens on. */
+  function ToastText() {
+    return <Text>{useApp().toast}</Text>;
+  }
+  const atWinback = (over: Partial<Persisted> = {}) => atPaywall({ phase: 'winback', ...over });
+
+  it.each([
+    ['the X', 'paywall-close'],
+    ['"Not now"', 'paywall-not-now'],
+  ])('%s on the softer offer opens the app on the free board, not on the locked feed', async (_name, button) => {
+    await saveState(atWinback());
+    await h.render(
+      <>
+        <Index />
+        <ToastText />
+      </>,
+    );
+    expect(h.target(button).props.accessibilityLabel).toBe('Not now');
+    await h.press(button);
+
+    expect(h.screen()).not.toContain('A SOFTER OFFER');
+    expect(fakeRouter.sent('redirect')).toEqual(['/(tabs)/profile']);
+    expect(h.screen()).toContain('Board stays free. Scroll needs Plus.');
+    expect(analytics.propsOf('paywall_closed')).toEqual([{ mode: 'winback' }]);
+    await h.tick(300);
+    const stored = await storedState();
+    expect(stored.phase).toBe('app');
+    expect(stored.subscription).toEqual({ status: 'none' });
+  });
+
+  it('the board it opens on is free, and the feed behind it is still locked', async () => {
+    await saveState(atWinback());
+    await h.render(<Index />);
+    await h.press('paywall-close');
+    await h.tick(300);
+
+    await h.restart();
+    await h.render(
+      <>
+        <ProfileScreen />
+        <FeedScreen />
+      </>,
+    );
+    expect(h.screen()).toContain('My 2027 board');
+    expect(h.screen()).toContain('Free board only');
+    expect(h.exists('plus-gate-feed')).toBe(true);
+  });
+
+  it('opens on the board again on the next start, while there is no Plus', async () => {
+    await saveState(inApp());
+    await h.render(<Index />);
+    expect(fakeRouter.sent('redirect')).toEqual(['/(tabs)/profile']);
+  });
+
+  it('opens on the feed for someone with Plus, and for a trial kept from an older build', async () => {
+    await saveState(inApp({ subscription: await givePlus({ now: NOW }) }));
+    await h.render(<Index />);
+    expect(fakeRouter.sent('redirect')).toEqual(['/(tabs)/feed']);
+
+    await h.restart();
+    await AsyncStorage.clear();
+    fakeRouter.reset();
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, savedAt: 1, state: { ...inApp(), subscription: { kind: 'trial', plan: 'annual', endsAt: 'Dec 18, 2026' } } }));
+    await h.render(<Index />);
+    await h.tick(300);
+    expect(fakeRouter.sent('redirect')).toEqual(['/(tabs)/feed']);
+  });
+
+  it('closing the softer offer with Plus already on goes to the feed, with nothing said about needing Plus', async () => {
+    await saveState(atWinback({ subscription: await givePlus({ now: NOW }) }));
+    await h.render(
+      <>
+        <Index />
+        <ToastText />
+      </>,
+    );
+    await h.press('paywall-close');
+    expect(fakeRouter.sent('redirect')).toEqual(['/(tabs)/feed']);
+    expect(h.screen()).not.toContain('Scroll needs Plus');
+  });
+
+  it('a purchase on the softer offer still goes to the feed', async () => {
+    await saveState(atWinback());
+    await h.render(<Index />);
+    await buy();
+    await h.tick(1000);
+    expect(fakeRouter.sent('redirect')).toEqual(['/(tabs)/feed']);
+  });
+
+  it('a restore on the softer offer that finds a plan still goes to the feed', async () => {
+    serve('restorable');
+    await saveState(atWinback());
+    await h.render(<Index />);
+    await h.press('Restore purchases');
+    await h.tick(900);
+    expect(fakeRouter.sent('redirect')).toEqual(['/(tabs)/feed']);
+    await h.tick(300);
+    expect((await storedState()).subscription).toMatchObject({ status: 'active', planId: 'annual' });
+  });
+
   it('shows the softer offer once, and then the app, with the board still free', async () => {
     await saveState(atPaywall());
     await h.render(<Index />);
@@ -354,7 +457,7 @@ describe('closing the onboarding paywall', () => {
     await h.press('paywall-close');
     screen = h.screen();
     expect(screen).not.toContain('A SOFTER OFFER');
-    expect(fakeRouter.sent('redirect')).toEqual(['/(tabs)/feed']);
+    expect(fakeRouter.sent('redirect')).toEqual(['/(tabs)/profile']);
     expect(analytics.propsOf('paywall_closed')).toEqual([{ mode: 'paywall' }, { mode: 'winback' }]);
     await h.tick(300);
     const stored = await storedState();

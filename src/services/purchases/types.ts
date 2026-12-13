@@ -131,6 +131,7 @@ export interface PurchasesService {
   /** Real store only: ties purchases to our own user id (the Supabase user), so the server and the store agree on who paid. */
   logIn?(userId: string): Promise<CustomerInfo>;
   logOut?(): Promise<CustomerInfo>;
+  /**
    * Demo only: the plan the app holds becomes the mock store's, while the mock store has no record
    * of its own (a demo trial from a build that kept the purchase in the app's state, or one such
    * plan already ended by mistake, which comes back active). A real store has its own account, and

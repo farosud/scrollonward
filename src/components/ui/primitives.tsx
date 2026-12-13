@@ -125,10 +125,11 @@ export function Label({ children }: { children: React.ReactNode }) {
   return <Text style={styles.label}>{children}</Text>;
 }
 
-export function Toast({ message }: { message: string }) {
+/** `bottom` moves it off the default spot, for a screen with something tall pinned to its bottom edge. */
+export function Toast({ message, bottom }: { message: string; bottom?: number }) {
   if (!message) return null;
   return (
-    <View style={styles.toast} pointerEvents="none">
+    <View style={[styles.toast, bottom !== undefined && { bottom }]} pointerEvents="none">
       <Text style={styles.toastText}>{message}</Text>
     </View>
   );
@@ -228,7 +229,8 @@ const styles = StyleSheet.create({
     right: 20,
     bottom: 100,
     zIndex: 80,
-    backgroundColor: 'rgba(20,20,20,0.92)',
+    // Solid: the words of the screen underneath must not read through the message.
+    backgroundColor: colors.ink,
     borderRadius: 14,
     paddingVertical: 12,
     paddingHorizontal: 16,
