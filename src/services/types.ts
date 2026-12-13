@@ -3,6 +3,7 @@ import type { CardType, Drop, DropInput, FeedPage, GoalId, LifeArea, Place } fro
 import type { FeedItem } from '@/src/data/feed';
 import type { GoalId as DemoGoalId, PlanId, Region, SubscriptionStatus } from '@/src/types';
 
+import type { AiGoalService } from './ai/types';
 import type { PlanOffer } from './subscriptions';
 import type { Unfurled } from './unfurl/parse';
 
@@ -72,6 +73,8 @@ export interface AnalyticsService {
 }
 
 export type Services = {
+  /** Goal guessing, card copy and tips: Gemini behind the `ai` Edge Function when it is on, the local scorer and mocks otherwise. */
+  ai: AiGoalService;
   intent: IntentService;
   unfurl: UnfurlService;
   content: FeedContentService;
