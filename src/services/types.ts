@@ -4,6 +4,7 @@ import type { FeedItem } from '@/src/data/feed';
 import type { GoalId as DemoGoalId, PlanId, Region, SubscriptionStatus } from '@/src/types';
 
 import type { BackendService } from './backend/service';
+import type { AiGoalService } from './ai/types';
 import type { PlanOffer } from './subscriptions';
 import type { Unfurled } from './unfurl/parse';
 
@@ -15,10 +16,14 @@ export type IntentResult = {
   question?: string;
   /** What the guess rests on, in words: `Dance tango: "tango" in the title.` */
   note?: string;
+  /** Goals the AI named that the taxonomy does not have. Shown as a chip by name; the board cannot hold them yet. */
+  custom?: { label: string; /** 0 to 1. */ confidence: number }[];
+  /** Who guessed: the model, or the scorer on the device. */
+  source?: 'ai' | 'local';
 };
 
 export interface IntentService {
-  chipsForDrop(drop: Drop | DropInput, context?: { areas?: LifeArea[] }): Promise<IntentResult>;
+  chipsForDrop(drop: Drop | DropInput, context?: { areas?: LifeArea[]; locale?: 'en' | 'es' }): Promise<IntentResult>;
 }
 
 export interface UnfurlService {
@@ -73,6 +78,8 @@ export interface AnalyticsService {
 }
 
 export type Services = {
+  /** Goal guessing, card copy and tips: Gemini behind the `ai` Edge Function when it is on, the local scorer and mocks otherwise. */
+  ai: AiGoalService;
   intent: IntentService;
   unfurl: UnfurlService;
   content: FeedContentService;

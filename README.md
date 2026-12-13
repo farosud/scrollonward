@@ -2,7 +2,7 @@
 
 AI vision board app for 2027. Drop links, photos, text or voice onto a Pinterest-style board, confirm AI-guessed goals, then scroll an endless full-screen feed of lessons, tips, nearby schools and events tied to those goals.
 
-This repo is a **clickable Expo demo** with mock data (no RevenueCat, no real AI, no store purchases).
+This repo is a **clickable Expo demo** with mock data (no RevenueCat, no store purchases). AI is off by default: goals are guessed on the device and the copy is mock copy, until you [enable AI](#enabling-ai-gemini-flash).
 
 ## Requirements
 
@@ -70,10 +70,42 @@ In the Expo terminal:
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint via Expo |
 | `npm run export:web` | Static web export (`npx expo export --platform web`) |
+| `npm test` | Jest (no network) |
+| `npm run gen:ai-taxonomy` | Regenerates the goal list the `ai` function ships, after `src/data/taxonomy` changes |
+
+## Enabling AI (Gemini Flash)
+
+With AI on, Gemini guesses the goals behind a drop (link, text, voice) and writes tips and card copy. The Gemini key **never goes in the app**: it lives in a Supabase Edge Function (`supabase/functions/ai`), and the app calls that function. If the function is off, slow or wrong, the app quietly uses its local guesser and mock copy, so nothing breaks while you set this up.
+
+You need a Supabase project, the [Supabase CLI](https://supabase.com/docs/guides/cli) linked to it (`supabase link --project-ref <project-ref>`), and a Gemini API key from Google AI Studio.
+
+1. Give the function its key (a function secret, not an app env var):
+   ```bash
+   supabase secrets set GEMINI_API_KEY=<your-gemini-api-key>
+   ```
+2. Deploy the function:
+   ```bash
+   supabase functions deploy ai
+   ```
+3. Apply the migration (the rate-limit table and function):
+   ```bash
+   supabase db push
+   ```
+4. Enable anonymous sign-ins in the Supabase dashboard (Authentication, Sign In / Providers, Anonymous). The app signs in anonymously so the function can rate limit per user.
+5. In the app's `.env` (copy `.env.example`), set the flag and the two public Supabase values, then restart Expo:
+   ```bash
+   EXPO_PUBLIC_AI_ENABLED=1
+   EXPO_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
+   EXPO_PUBLIC_SUPABASE_ANON_KEY=<your-anon-key>
+   ```
+
+The anon key is public by design. Never put the Gemini key or the service role key in `.env`: anything the app can read ships in the bundle.
+
+To turn AI off again, remove `EXPO_PUBLIC_AI_ENABLED`. The model is pinned to `gemini-3.8-flash` in `supabase/functions/ai/gemini.ts`; `supabase secrets set GEMINI_MODEL=<model-code>` overrides it without a deploy. Requests, errors, limits and how to test are in [`supabase/functions/ai/README.md`](supabase/functions/ai/README.md). CI does not deploy the function or apply the migration.
 
 ## Stack
 
-Expo SDK 58, Expo Router, TypeScript, Newsreader + Inter fonts. Mock AI / subscriptions / image services live behind small typed interfaces under `src/services/` for a later RevenueCat and real API swap.
+Expo SDK 58, Expo Router, TypeScript, Newsreader + Inter fonts. Mock subscriptions and image services live behind small typed interfaces under `src/services/` for a later RevenueCat and real API swap. The AI service (`src/services/ai/`) is Gemini Flash through a Supabase Edge Function when enabled, and a local guesser with mock copy otherwise.
 
 ## Photo credits
 

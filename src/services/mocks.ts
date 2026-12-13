@@ -2,37 +2,22 @@
 import { STRETCH, makeFeedItem } from '@/src/data/feed';
 import type { Drop, DropInput } from '@/src/domain';
 
+import { createLocalAiService, scorerInput } from './ai/local';
 import { mockImages } from './images';
-import { guessGoals, type GuessInput } from './intent/guess';
+import type { GuessInput } from './intent/guess';
+import { aiInputFor, createIntentService } from './intent/service';
 import { mockSubscriptions } from './subscriptions';
 import type { AnalyticsService, ContentService, ImageGenService, IntentService, PlacesService, PurchasesService } from './types';
 
 /** What a drop gives the guesser to read. A link is read field by field: a title outweighs a slug or a handle. */
 export function guessInputFor(drop: Drop | DropInput): GuessInput {
-  switch (drop.kind) {
-    case 'link':
-      return { url: drop.url, title: drop.title, description: drop.description, author: drop.author };
-    case 'photo':
-      return { text: drop.labels.join(', ') };
-    case 'text':
-      return { text: drop.text };
-    case 'voice':
-      return { text: drop.transcript };
-  }
+  return scorerInput(aiInputFor(drop));
 }
 
-/** Chips from the pure scorer in `intent/guess.ts`. With nothing to go on it asks instead of guessing. */
-export const mockIntent: IntentService = {
-  async chipsForDrop(drop) {
-    const guess = guessGoals(guessInputFor(drop));
-    return {
-      chips: guess.goals.map((g) => ({ goalId: g.goalId, confidence: g.confidence })),
-      band: guess.confidence,
-      note: guess.note,
-      question: guess.confidence === 'low' ? 'What do you want from this?' : undefined,
-    };
-  },
-};
+const localAi = createLocalAiService();
+
+/** Chips from the pure scorer in `intent/guess.ts`, whatever the registry holds. With nothing to go on it asks instead of guessing. */
+export const mockIntent: IntentService = createIntentService(() => localAi);
 
 export const mockContent: ContentService = {
   async feedPage({ goalIds, cursor = 0, limit = STRETCH, local = true }) {
