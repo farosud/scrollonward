@@ -30,29 +30,14 @@ import { FeedCardView } from '@/src/components/feed/FeedCardView';
 import { FeedToast } from '@/src/components/feed/FeedToast';
 import { PlanSheet } from '@/src/components/feed/PlanSheet';
 import { PressableScale } from '@/src/components/feed/ui';
-import {
-  DEFAULT_GOALS,
-  GOAL_SHORT,
-  STRETCH,
-  makeFeed,
-  makeFeedItem,
-  type FeedItem,
-} from '@/src/data/feed';
+import { DEFAULT_GOALS, GOAL_SHORT, STRETCH, type FeedItem } from '@/src/data/feed';
 import { GOALS, getGoal } from '@/src/data/goals';
+import { useEngineFeed } from '@/src/engine/useEngineFeed';
 import { useApp } from '@/src/state/AppContext';
 import { colors, fonts } from '@/src/theme/colors';
 import type { GoalId } from '@/src/types';
 
 type Filter = 'all' | GoalId;
-
-type FeedState = {
-  /** Bumped whenever the feed starts over, so the list remounts at the top. */
-  epoch: number;
-  filter: Filter;
-  local: boolean;
-  goalsKey: string;
-  items: FeedItem[];
-};
 
 const FIRST_BATCH = STRETCH;
 
@@ -81,7 +66,6 @@ export default function FeedScreen() {
     () => (app.goalIds.length ? app.goalIds : DEFAULT_GOALS),
     [app.goalIds],
   );
-  const goalsKey = goals.join(',');
   const local = app.localCards;
 
   /* ---------------- filter ---------------- */
@@ -98,41 +82,17 @@ export default function FeedScreen() {
 
   /* ---------------- the endless list ---------------- */
 
-  const [feed, setFeed] = useState<FeedState>(() => ({
-    epoch: 0,
-    filter,
+  // Pages come from the content engine through the services registry. Never
+  // capped: whenever the end gets close, the next cursor is asked for.
+  const feedGoals = useMemo(() => goalsFor(filter, goals), [filter, goals]);
+  const { items, epoch, loadMore } = useEngineFeed({
+    goals: feedGoals,
+    scope: filter,
     local,
-    goalsKey,
-    items: makeFeed(FIRST_BATCH, goalsFor(filter, goals), { local }),
-  }));
-  if (feed.filter !== filter || feed.local !== local || feed.goalsKey !== goalsKey) {
-    const onlyAdded = feed.goalsKey.split(',').every((g) => goals.includes(g as GoalId));
-    if (feed.filter === filter && feed.local === local && onlyAdded) {
-      // A goal was added to the board: keep the place, new cards pick it up.
-      setFeed({ ...feed, goalsKey });
-    } else {
-      setFeed({
-        epoch: feed.epoch + 1,
-        filter,
-        local,
-        goalsKey,
-        items: makeFeed(FIRST_BATCH, goalsFor(filter, goals), { local }),
-      });
-    }
-  }
-  const items = feed.items;
-  const epoch = feed.epoch;
-
-  // Never capped: whenever the end gets close, another stretch is added.
-  const loadMore = useCallback(() => {
-    setFeed((f) => {
-      const g = goalsFor(f.filter, f.goalsKey.split(',') as GoalId[]);
-      const more = Array.from({ length: STRETCH }, (_, k) =>
-        makeFeedItem(f.items.length + k, g, { local: f.local }),
-      );
-      return { ...f, items: f.items.concat(more) };
-    });
-  }, []);
+    city: app.city,
+    locale: app.language === 'Spanish' ? 'es' : 'en',
+    pageSize: FIRST_BATCH,
+  });
 
   /* ---------------- sizing and paging ---------------- */
 
@@ -286,7 +246,7 @@ export default function FeedScreen() {
       img: item.img,
       type: item.type,
     });
-    a.showToast(was ? 'Removed from saved' : `Saved. Helps: ${getGoal(item.goal).title}`);
+    a.showToast(was ? 'Removed from saved' : `Saved. Helps: ${item.goalName ?? getGoal(item.goal).title}`);
   }, []);
 
   const addToPlan = useCallback((item: FeedItem) => {
