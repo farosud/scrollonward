@@ -731,24 +731,6 @@ export const EXPLORE_CATEGORIES: { id: ExploreCategory; label: string; types: Ca
 /** What "Everything" browses: the feed-only cards (nudges, recaps, future you, dividers) stay in the feed. */
 export const EXPLORE_TYPES: CardType[] = ['lesson', 'tidbit', 'tip', 'school', 'event', 'creator'];
 
-/**
- * A browsable pool for Explore: the first stretches of the feed for the given
- * goals, without the feed-only cards (nudges, recaps, dividers) and without
- * near duplicates.
- */
-export function makeExplorePool(gids: GoalId[], size = 72): FeedItem[] {
-  const seen = new Set<string>();
-  const out: FeedItem[] = [];
-  for (const item of makeFeed(size, gids)) {
-    if (!EXPLORE_TYPES.includes(item.type)) continue;
-    const key = `${item.type}|${item.goal}|${item.type === 'tidbit' ? item.body : item.title}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(item);
-  }
-  return out;
-}
-
 export function searchText(item: FeedItem): string {
   const g = getGoal(item.goal);
   return [

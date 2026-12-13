@@ -61,6 +61,7 @@ export function toFeedItem(card: EngineCard): FeedItem {
     goalName: card.goalInfo.name,
     goalRef: card.goalInfo.ref,
   };
+  if (card.lap > 0) item.revisit = true;
   if (card.creator) item.creator = card.creator;
   if (card.minutes !== undefined) item.minutes = card.minutes;
   if (card.course) item.course = card.course;

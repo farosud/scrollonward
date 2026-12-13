@@ -24,19 +24,23 @@ export function createEngineServices(opts: EngineServiceOptions = {}): { engine:
   const now = opts.now ?? Date.now;
   const adapters = opts.adapters ?? selectAdapters(opts.env ?? {}, opts.deps);
   const engine = createFeedEngine({ adapters, seed: opts.seed, now });
+  // Explore opens a new session for every goal and kind it filters by. They live in an engine of
+  // their own (same sources, same card ids), so browsing never pushes the feed's session out of memory.
+  const browse = createFeedEngine({ adapters, seed: opts.seed, now });
 
   const content: FeedContentService = {
-    async feedPage({ goalIds, cursor, limit, local, city, locale }) {
+    async feedPage({ goalIds, cursor, limit, local, city, locale, only }) {
       try {
-        const page = await engine.page({ goals: goalIds, cursor, limit, local, city, locale });
+        const page = await (only ? browse : engine).page({ goals: goalIds, cursor, limit, local, city, locale, only });
         return { items: page.items.map(toFeedItem), nextCursor: page.nextCursor };
       } catch (error) {
         if (!opts.fallbackContent) throw error;
         // Should not happen. If it does, the first demo sequence keeps the feed going, with ids of its own.
         const start = decodeCursor(cursor)?.pos ?? 0;
         const page = await opts.fallbackContent.feedPage({ goalIds: goalIds.map((g) => artGoal(resolveGoal(g))), cursor: start, limit, local });
-        const items = (page.items as Awaited<ReturnType<FeedContentService['feedPage']>>['items']).map((item) => ({ ...item, id: `fb-${item.id}` }));
-        return { items, nextCursor: encodeCursor('fallback', start + items.length) };
+        const all = page.items as Awaited<ReturnType<FeedContentService['feedPage']>>['items'];
+        const items = all.filter((item) => !only || only.includes(item.type)).map((item) => ({ ...item, id: `fb-${item.id}` }));
+        return { items, nextCursor: encodeCursor('fallback', start + all.length) };
       }
     },
   };
