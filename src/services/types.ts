@@ -12,6 +12,8 @@ export type IntentResult = {
   /** high: one clear goal. medium: pick from the chips. low: ask the user. */
   band: 'high' | 'medium' | 'low';
   question?: string;
+  /** What the guess rests on, in words: `Dance tango: "tango" in the title.` */
+  note?: string;
 };
 
 export interface IntentService {

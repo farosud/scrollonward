@@ -3,8 +3,10 @@ import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { MasonryBoard } from '@/src/components/board/MasonryBoard';
-import { demoGoalsFor, getGoal } from '@/src/data/goals';
+import { GOALS, getGoal } from '@/src/data/goals';
 import { Images } from '@/src/data/images';
+import { byId } from '@/src/data/taxonomy';
+import { demoPick } from '@/src/services/intent/demo';
 import { getServices } from '@/src/services/registry';
 import type { Unfurled } from '@/src/services/unfurl/parse';
 import { SAMPLE_LINK } from '@/src/services/unfurl/service';
@@ -30,13 +32,59 @@ import {
 
 const TABS: DropKind[] = ['link', 'photo', 'text', 'voice'];
 
+/**
+ * The preview of a dropped link. A real preview keeps the meta line over its
+ * picture. When all we have is the URL (CORS on web, a login wall, no network)
+ * it is a clean card instead: site badge, readable title, domain. Never an
+ * empty frame, a broken image or somebody else's picture.
+ */
+function LinkCard({ card }: { card: Unfurled }) {
+  const [broken, setBroken] = useState(false);
+  // The sample reel is a fixture: its preview is simulated, with demo art.
+  const sample = card.source === 'mock' && card.quality === 'rich';
+  const image = sample ? Images.tangofeet : card.thumbnailUrl && !broken ? { uri: card.thumbnailUrl } : null;
+  const rich = card.quality === 'rich' && !!image;
+  return (
+    <View style={styles.embed}>
+      {rich ? (
+        <Text style={styles.embedMeta} numberOfLines={2}>
+          {sample
+            ? 'instagram.com · reel · embed preview (simulated)'
+            : `${card.siteName ?? card.platform} · ${card.title}`}
+        </Text>
+      ) : (
+        <View style={styles.plain}>
+          <View style={styles.badge}>
+            <Text style={styles.badgeText} numberOfLines={1}>
+              {card.platform}
+            </Text>
+          </View>
+          <Text style={styles.plainTitle} numberOfLines={2}>
+            {card.title}
+          </Text>
+          {card.domain ? (
+            <Text style={styles.plainDomain} numberOfLines={1}>
+              {card.domain}
+            </Text>
+          ) : null}
+        </View>
+      )}
+      {image ? (
+        <Image source={image} style={styles.embedImg} contentFit="cover" onError={() => setBroken(true)} />
+      ) : null}
+    </View>
+  );
+}
+
 export function DropzoneStep() {
   const app = useApp();
   const [tab, setTab] = useState<DropKind>('link');
   const [linkUrl, setLinkUrl] = useState('');
   const [linkState, setLinkState] = useState<'idle' | 'reading' | 'ready'>('idle');
-  const [linkGoal, setLinkGoal] = useState<GoalId>('tango');
-  const [linkChips, setLinkChips] = useState<GoalId[]>(['tango', 'bando']);
+  const [linkGoal, setLinkGoal] = useState<GoalId | null>(null);
+  const [linkChips, setLinkChips] = useState<GoalId[]>([]);
+  /** Set when we are not sure: the line that says why, shown with every goal to pick from. */
+  const [linkAsk, setLinkAsk] = useState<string | null>(null);
   const [linkCard, setLinkCard] = useState<Unfurled | null>(null);
   const [photoState, setPhotoState] = useState<'idle' | 'reading' | 'ready'>('idle');
   const [photoPick, setPhotoPick] = useState<GoalId[]>(['paris']);
@@ -47,26 +95,40 @@ export function DropzoneStep() {
     setLinkUrl(url);
     setLinkState('reading');
     const { unfurl, intent, analytics } = getServices();
-    // Real title and thumbnail where the source allows it, the mock card otherwise.
+    // Real title and thumbnail where the source allows it, a clean card from the URL otherwise.
     const card = await unfurl.unfurl(url);
     const result = await intent.chipsForDrop({
       kind: 'link',
       url: card.url,
       provider: card.provider,
-      title: card.title,
-      author: card.author,
+      // A title made from the URL is not a second witness: the guesser reads the URL itself.
+      title: card.quality === 'rich' ? card.title : undefined,
+      description: card.description,
+      author: card.author ?? card.handle,
     });
-    let chips = demoGoalsFor(result.chips.map((c) => c.goalId));
-    // Nothing in the title maps to a goal with content yet: offer the demo guess.
-    if (!chips.length) chips = (await app.services.ai.guessFromLink(url)).goalIds;
-    analytics.track('link_unfurled', { provider: card.provider, source: card.source, band: result.band });
+    const pick = demoPick(result.chips.map((c) => ({ goalId: c.goalId, weight: c.confidence })));
+    const sure = result.band !== 'low' && pick.goalIds.length > 0 && !pick.unmapped;
+    analytics.track('link_unfurled', { provider: card.provider, source: card.source, quality: card.quality, band: result.band });
     setLinkCard(card);
-    setLinkChips(chips);
-    setLinkGoal(chips[0]);
+    if (sure) {
+      setLinkChips(pick.goalIds);
+      setLinkGoal(pick.goalIds[0]);
+      setLinkAsk(null);
+    } else {
+      // Not sure, or a goal this demo has no cards for: say so and let the user pick. Never a default guess.
+      const others = GOALS.map((g) => g.id).filter((id) => !pick.goalIds.includes(id));
+      setLinkChips([...pick.goalIds, ...others]);
+      setLinkGoal(null);
+      setLinkAsk(
+        pick.unmapped
+          ? `Reads as “${byId(pick.unmapped)?.name}”. No demo cards for that goal yet, so pick the closest.`
+          : (result.note ?? 'The link alone does not say what it is about.'),
+      );
+    }
     setLinkState('ready');
   };
 
-  const linkAdded = app.goalIds.includes(linkGoal);
+  const linkAdded = !!linkGoal && app.goalIds.includes(linkGoal);
   const photoAdded = photoPick.length > 0 && photoPick.every((g) => app.goalIds.includes(g));
   const count = app.goalIds.length;
 
@@ -117,23 +179,15 @@ export function DropzoneStep() {
               </Pressable>
             </View>
             {linkState === 'reading' ? (
-              <Text style={styles.reading}>Reading the reel...</Text>
+              <Text style={styles.reading}>Reading the link...</Text>
             ) : null}
             {linkState === 'ready' ? (
               <Enter dy={10}>
-                <View style={styles.embed}>
-                  <Text style={styles.embedMeta} numberOfLines={2}>
-                    {linkCard && linkCard.source !== 'mock'
-                      ? `${linkCard.siteName ?? linkCard.provider} · ${linkCard.title}`
-                      : 'instagram.com · reel · embed preview (simulated)'}
-                  </Text>
-                  <Image
-                    source={linkCard?.thumbnailUrl ? { uri: linkCard.thumbnailUrl } : Images.tangofeet}
-                    style={styles.embedImg}
-                    contentFit="cover"
-                  />
-                </View>
-                <SectionLabel style={{ marginTop: 20 }}>We think this is</SectionLabel>
+                {linkCard ? <LinkCard key={linkCard.url} card={linkCard} /> : null}
+                <SectionLabel style={{ marginTop: 20 }}>
+                  {linkAsk ? 'What do you want from this?' : 'We think this is'}
+                </SectionLabel>
+                {linkAsk ? <Text style={[styles.muted, styles.ask]}>{linkAsk}</Text> : null}
                 <ChipWrap>
                   {linkChips.map((g) => (
                     <SelectChip
@@ -150,8 +204,10 @@ export function DropzoneStep() {
                   ) : (
                     <PrimaryButton
                       size="md"
-                      label={`Confirm: ${getGoal(linkGoal).title.toLowerCase()}`}
+                      label={linkGoal ? `Confirm: ${getGoal(linkGoal).title.toLowerCase()}` : 'Pick a goal'}
+                      disabled={!linkGoal}
                       onPress={() => {
+                        if (!linkGoal) return;
                         app.addGoal(linkGoal, 'link');
                         app.showToast(`${getGoal(linkGoal).title} added to your board`);
                       }}
@@ -244,6 +300,11 @@ export function DropzoneStep() {
                 onPress={async () => {
                   if (!text.trim()) return;
                   const guess = await app.services.ai.guessFromText(text);
+                  // Text lands without a confirm step, so only a guess we stand behind is added.
+                  if (guess.confidence === 'low' || !guess.goalIds.length) {
+                    app.showToast(guess.goalIds.length || !guess.note ? 'Not sure which goal that is. Say a bit more.' : guess.note);
+                    return;
+                  }
                   guess.goalIds.forEach((g) => app.addGoal(g, 'text'));
                   app.showToast('Added to your board');
                 }}
@@ -327,6 +388,12 @@ const styles = StyleSheet.create({
   },
   embedMeta: { fontSize: 12.5, color: colors.muted, paddingHorizontal: 14, paddingVertical: 10, fontFamily: fonts.sans },
   embedImg: { height: 190, width: '100%' },
+  plain: { paddingHorizontal: 14, paddingVertical: 14, gap: 8, alignItems: 'flex-start' },
+  badge: { maxWidth: '100%', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: colors.ink },
+  badgeText: { color: colors.white, fontFamily: fonts.sansSemi, fontSize: 12 },
+  plainTitle: { fontSize: 16, lineHeight: 22, color: colors.ink, fontFamily: fonts.sansSemi },
+  plainDomain: { fontSize: 12.5, color: colors.muted, fontFamily: fonts.sans },
+  ask: { marginBottom: 10 },
   dashed: {
     height: 180,
     borderRadius: 20,

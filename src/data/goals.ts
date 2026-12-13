@@ -108,7 +108,11 @@ export function genericMilestones(title: string): [string, string][] {
 export const PHOTO_CREDITS =
   'Photos via Openverse, CC BY unless noted: tango feet, stage and bandoneon by blmurch; milonga by Wonderlane; studio by minkymonkeymoo; Eiffel Tower by www.alfieianni.com; café by Pat Guiney; zen garden by aperte; trail by Nicholas_T; Andes by In Memoriam: PhillipC; cooking by Epicantus; books by Aaron Burden (CC0). Faces and drawings are illustrated placeholders.';
 
-/** Taxonomy goals that have demo art and content today, and the demo id each maps to. */
+/**
+ * Taxonomy goals that have demo art and content today, and the demo id each maps to.
+ * Only the same activity maps (any running goal to the running demo goal). A goal
+ * with no close relative here stays unmapped, so it is never shown as something else.
+ */
 export const TAXONOMY_TO_DEMO: Record<string, GoalId> = {
   'dance-tango': 'tango',
   'go-to-a-milonga': 'tango',
@@ -116,12 +120,28 @@ export const TAXONOMY_TO_DEMO: Record<string, GoalId> = {
   'learn-french': 'french',
   'run-10k': 'run',
   'run-5k': 'run',
+  'run-half-marathon': 'run',
+  'run-marathon': 'run',
+  'trail-running': 'run',
   'meditate-every-morning': 'calm',
+  'breathing-exercises': 'calm',
   'hike-aconcagua': 'hike',
   'go-hiking': 'hike',
+  'multi-day-trek': 'hike',
   'pottery-class': 'pottery',
   'cook-at-home': 'cook',
+  'cook-italian': 'cook',
+  'cook-french': 'cook',
+  'cook-asian': 'cook',
+  'cook-mexican': 'cook',
+  'cook-vegetarian': 'cook',
+  'make-fresh-pasta': 'cook',
+  'meal-prep': 'cook',
+  'knife-skills': 'cook',
+  'take-a-cooking-class': 'cook',
   'read-24-books': 'read',
+  'read-the-classics': 'read',
+  'join-a-book-club': 'read',
   'learn-bandoneon': 'bando',
 };
 
