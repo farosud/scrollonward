@@ -19,7 +19,7 @@ import { resolveCity } from '@/src/services/content/city';
 import { resolveGoal } from '@/src/services/content/goals';
 import { createRng, hash, type Rng } from '@/src/services/content/rng';
 import { guardItem } from '@/src/services/content/tone';
-import type { CatalogKey, CityInfo, ContentItem, GoalInfo, Locale, SourceAdapter } from '@/src/services/content/types';
+import type { CatalogKey, CityInfo, ContentItem, FeedTextSource, GoalInfo, Locale, SourceAdapter } from '@/src/services/content/types';
 
 /** One card of the feed, before it gets a picture. */
 export type EngineCard = ContentItem & {
@@ -58,7 +58,16 @@ export type FeedEngineOptions = {
   weights?: Partial<Record<CardType, number>>;
   /** How many feeds are kept in memory at once. */
   maxSessions?: number;
+  /**
+   * AI text, when AI is on. It answers from memory or not at all, so a page is
+   * never held up: the recap is dealt as written here and reads better the
+   * next time, once the AI's words for it have arrived.
+   */
+  text?: FeedTextSource;
 };
+
+/** New AI copy asked for per page, at most, for the cards the engine writes itself. */
+const AI_COPY_PER_PAGE = 2;
 
 export type FeedEngine = { page(req: EngineRequest): Promise<EnginePage>; adapters: SourceAdapter[] };
 
@@ -128,6 +137,8 @@ type Session = {
   counts: Map<string, number>;
   lastType?: CardType;
   lastGoal?: string;
+  /** AI copy this page may still ask for. Reset for every page. */
+  copyBudget: number;
   chain: Promise<unknown>;
   pages: Map<string, Promise<EnginePage>>;
 };
@@ -217,6 +228,7 @@ export function createFeedEngine(opts: FeedEngineOptions): FeedEngine {
       seen: new Set(),
       emitted: new Set(),
       counts: new Map(),
+      copyBudget: AI_COPY_PER_PAGE,
       chain: Promise.resolve(),
       pages: new Map(),
     };
@@ -323,9 +335,11 @@ export function createFeedEngine(opts: FeedEngineOptions): FeedEngine {
     }
     if (type === 'recap') {
       const n = bump(s, `recap|${g.id}`);
-      return {
-        item: { ...base, key: `recap:${g.id}:${n}`, title: n ? 'Still on track' : 'Your week so far', body: `Every card you scrolled was about your goals. ${g.name} is getting closer.`, meta: 'Recap', kicker: 'Recap', planTitle: `Pick one small step toward: ${g.name}` },
-      };
+      const item: ContentItem = { ...base, key: `recap:${g.id}:${n}`, title: n ? 'Still on track' : 'Your week so far', body: `Every card you scrolled was about your goals. ${g.name} is getting closer.`, meta: 'Recap', kicker: 'Recap', planTitle: `Pick one small step toward: ${g.name}` };
+      // Pure encouragement, so the AI may word it for this goal. Asked for in the background; used once it is here.
+      const ai = opts.text?.copy(g, item, s.locale, s.copyBudget > 0);
+      if (ai?.asked) s.copyBudget -= 1;
+      return { item: ai?.text ? { ...item, title: ai.text.title, body: ai.text.body } : item };
     }
     if (type === 'future') {
       const n = bump(s, `future|${g.id}`);
@@ -434,6 +448,7 @@ export function createFeedEngine(opts: FeedEngineOptions): FeedEngine {
       session.planned += limit;
       const run = session.chain.then(async () => {
         setGoals(session, req.goals);
+        session.copyBudget = AI_COPY_PER_PAGE;
         const items: EngineCard[] = [];
         while (items.length < limit) items.push(await nextCard(session));
         return { items, nextCursor: encodeCursor(session.id, session.pos) };

@@ -2,7 +2,7 @@
 import { resolveCity } from '@/src/services/content/city';
 import { resolveGoal } from '@/src/services/content/goals';
 import { selectAdapters, type AdapterDeps, type ContentEnv } from '@/src/services/content/adapters/select';
-import type { SourceAdapter } from '@/src/services/content/types';
+import type { FeedTextSource, SourceAdapter } from '@/src/services/content/types';
 import type { ContentService, FeedContentService, PlacesService } from '@/src/services/types';
 
 import { artGoal, toFeedItem } from './cards';
@@ -15,6 +15,8 @@ export type EngineServiceOptions = {
   seed?: number | string;
   now?: () => number;
   deps?: AdapterDeps;
+  /** AI text for tips and recaps, when AI is on. Read from memory only: the feed never waits for it. */
+  text?: FeedTextSource;
   /** Used only if the engine itself throws, so the feed still never ends. */
   fallbackContent?: ContentService;
   fallbackPlaces?: PlacesService;
@@ -22,11 +24,11 @@ export type EngineServiceOptions = {
 
 export function createEngineServices(opts: EngineServiceOptions = {}): { engine: FeedEngine; content: FeedContentService; places: PlacesService } {
   const now = opts.now ?? Date.now;
-  const adapters = opts.adapters ?? selectAdapters(opts.env ?? {}, opts.deps);
-  const engine = createFeedEngine({ adapters, seed: opts.seed, now });
+  const adapters = opts.adapters ?? selectAdapters(opts.env ?? {}, { ...opts.deps, text: opts.text ?? opts.deps?.text });
+  const engine = createFeedEngine({ adapters, seed: opts.seed, now, text: opts.text });
   // Explore opens a new session for every goal and kind it filters by. They live in an engine of
   // their own (same sources, same card ids), so browsing never pushes the feed's session out of memory.
-  const browse = createFeedEngine({ adapters, seed: opts.seed, now });
+  const browse = createFeedEngine({ adapters, seed: opts.seed, now, text: opts.text });
 
   const content: FeedContentService = {
     async feedPage({ goalIds, cursor, limit, local, city, locale, only }) {

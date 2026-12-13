@@ -1,5 +1,5 @@
 /** Which adapter backs each source. The only place that looks at API keys. */
-import type { SourceAdapter } from '../types';
+import type { FeedTextSource, SourceAdapter } from '../types';
 import { createEventsAdapter } from './events';
 import type { FetchLike } from './http';
 import { createGooglePlacesAdapter, createMockPlaces } from './places';
@@ -11,7 +11,12 @@ export type ContentEnv = {
   EXPO_PUBLIC_GOOGLE_PLACES_API_KEY?: string;
 };
 
-export type AdapterDeps = { fetch?: FetchLike; timeoutMs?: number };
+export type AdapterDeps = {
+  fetch?: FetchLike;
+  timeoutMs?: number;
+  /** AI text for the tips source, when AI is on. It answers from memory only, so it adds no waiting and no request of this adapter's own. */
+  text?: FeedTextSource;
+};
 
 /**
  * A live adapter that cannot fail: any error, timeout or empty first page is
@@ -48,10 +53,11 @@ const key = (value: string | undefined) => (value ?? '').trim();
 export function selectAdapters(env: ContentEnv, deps: AdapterDeps = {}): SourceAdapter[] {
   const youtube = key(env.EXPO_PUBLIC_YOUTUBE_API_KEY);
   const places = key(env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY);
+  const { text, ...http } = deps;
   return [
-    youtube ? failSoft(createYouTubeAdapter({ apiKey: youtube, ...deps }), createMockYouTube()) : createMockYouTube(),
-    places ? failSoft(createGooglePlacesAdapter({ apiKey: places, ...deps }), createMockPlaces()) : createMockPlaces(),
+    youtube ? failSoft(createYouTubeAdapter({ apiKey: youtube, ...http }), createMockYouTube()) : createMockYouTube(),
+    places ? failSoft(createGooglePlacesAdapter({ apiKey: places, ...http }), createMockPlaces()) : createMockPlaces(),
     createEventsAdapter(),
-    createTipsAdapter(),
+    createTipsAdapter({ text }),
   ];
 }
