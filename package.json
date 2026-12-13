@@ -48,7 +48,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
     "export:web": "expo export --platform web",
-    "test": "jest"
+    "test": "jest",
+    "gen:ai-taxonomy": "node scripts/gen-ai-taxonomy.mjs"
   },
   "private": true,
   "engines": {
@@ -62,7 +63,8 @@
     "testPathIgnorePatterns": [
       "/node_modules/",
       "/dist/",
-      "/.expo/"
+      "/.expo/",
+      "\\.deno\\.test\\.ts$"
     ],
     "setupFiles": [
       "<rootDir>/jest.setup.js"
