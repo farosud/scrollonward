@@ -148,9 +148,72 @@ describe('guessGoals', () => {
     expect(phrase).toBeGreaterThan(word);
   });
 
-  it('reads a place after "in" as the setting, not the goal', () => {
-    expect(ids({ text: 'yoga in Barcelona' })[0]).toBe('practice-yoga');
-    expect(ids({ text: 'a week in Paris' })[0]).toBe('visit-paris');
+  describe('place names are where, not what', () => {
+    const RUNNING = ['run-5k', 'run-10k', 'run-half-marathon', 'run-marathon', 'join-a-running-club'];
+
+    it.each<[string, string[]]>([
+      ['learn tango in Mendoza', ['dance-tango']],
+      ['tango in Mendoza', ['dance-tango']],
+      ['tango Mendoza', ['dance-tango']],
+      ['clases de francés en Buenos Aires', ['learn-french']],
+      ['yoga in Barcelona', ['practice-yoga']],
+      ['pizza in Rome', ['cook-italian']],
+    ])('"%s" is the activity alone', (text, goals) => {
+      expect(ids({ text })).toEqual(goals);
+    });
+
+    it('keeps the running goals of "running club Mendoza" and drops the mountain', () => {
+      for (const text of ['running club Mendoza', 'Mendoza running club', 'join a Mendoza running club']) {
+        const goals = ids({ text });
+        expect(goals).not.toContain('hike-aconcagua');
+        expect(goals.some((id) => RUNNING.includes(id))).toBe(true);
+      }
+      expect(RUNNING).toContain(ids({ text: 'running club Mendoza' })[0]);
+    });
+
+    it('still reads a place with the activity it is known for', () => {
+      expect(ids({ text: 'hike Aconcagua' })).toEqual(['hike-aconcagua', 'go-hiking']);
+      expect(ids({ text: 'trekking en Mendoza' })[0]).toBe('hike-aconcagua');
+    });
+
+    it.each<[string, string]>([
+      ['Mendoza', 'hike-aconcagua'],
+      ['Aconcagua', 'hike-aconcagua'],
+      ['a week in Paris', 'visit-paris'],
+      ['Paris with friends', 'visit-paris'],
+      ['France', 'visit-paris'],
+      ['Buenos Aires', 'visit-buenos-aires'],
+      ['visitar Buenos Aires', 'visit-buenos-aires'],
+      ['visit Buenos Aires', 'visit-buenos-aires'],
+    ])('"%s" alone is the place goal, and only that', (text, goal) => {
+      expect(ids({ text })).toEqual([goal]);
+    });
+
+    it('reads a demonym as the language or the food, never the place', () => {
+      expect(ids({ text: 'learn French' })).toEqual(['learn-french']);
+      expect(ids({ text: 'clases de japonés' })).toEqual(['learn-japanese']);
+      expect(ids({ text: 'comida francesa' })).not.toContain('visit-paris');
+      // And the country is not the language.
+      expect(ids({ text: 'Japón' })).toEqual(['visit-tokyo']);
+    });
+
+    it('keeps a place the text is headed to next to the activity', () => {
+      expect(ids({ text: 'I want to learn French before Paris' })).toEqual(['learn-french', 'visit-paris']);
+      expect(ids({ text: 'visit Buenos Aires and learn tango' })).toEqual(expect.arrayContaining(['visit-buenos-aires', 'dance-tango']));
+      expect(ids({ text: 'save money for Paris' }).slice(0, 2)).toEqual(['save-money-every-month', 'visit-paris']);
+      expect(ids({ text: 'ahorrar para viajar a Japón' })).toContain('visit-tokyo');
+      expect(ids({ text: 'solo trip to Paris' })).toEqual(['solo-trip', 'visit-paris']);
+      // Talk of travelling is not another activity: the place stays.
+      expect(ids({ text: 'solo trip in Thailand' })).toEqual(['solo-trip', 'visit-thailand']);
+      // But "a" before a place is not always "to".
+      expect(ids({ text: 'join a Mendoza running club' })).not.toContain('hike-aconcagua');
+    });
+
+    it('holds across the signals of one link', () => {
+      expect(ids({ url: YT, title: 'Clases de tango para principiantes', description: 'En Mendoza, todos los martes.' })).not.toContain('hike-aconcagua');
+      expect(ids({ url: 'https://www.instagram.com/yoga.barcelona/' })).toEqual(['practice-yoga']);
+      expect(ids({ url: REEL, title: 'Tango en Buenos Aires: milonga night' })).toEqual(['dance-tango', 'go-to-a-milonga']);
+    });
   });
 
   it('does not count a title that is only the URL read back', () => {
