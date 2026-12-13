@@ -56,6 +56,14 @@ export type FeedItem = FeedCard & {
   event?: LocalEvent;
   progress?: { done: number; total: number; milestone: string };
   clips?: Clip[];
+  /** Set by the content engine: the goal's own name (it may not be a demo goal). */
+  goalName?: string;
+  /** The goal as the app passed it to the engine. */
+  goalRef?: string;
+  /** Where the content lives (a video or a map link), when it has a home. */
+  url?: string;
+  /** A remote picture from a live source. Bundled art in `img` is always set too. */
+  thumb?: string;
 };
 
 export const DEFAULT_GOALS: GoalId[] = ['tango', 'paris', 'run'];
@@ -87,7 +95,7 @@ export const GOAL_TINT: Record<GoalId, string> = {
   bando: '#b0688f',
 };
 
-const GOAL_IMAGES: Record<GoalId, number[]> = {
+export const GOAL_IMAGES: Record<GoalId, number[]> = {
   tango: [Images.tangofeet, Images.stage, Images.studio, Images.milonga],
   paris: [Images.eiffel, Images.cafe],
   french: [Images.il_language, Images.cafe],
@@ -113,7 +121,7 @@ const MORE_LESSONS: Record<GoalId, string[]> = {
   bando: ['Your first scale, opening', 'Left hand, three chords', 'Playing a slow vals'],
 };
 
-const MORE_TIDBITS: Record<GoalId, string[]> = {
+export const MORE_TIDBITS: Record<GoalId, string[]> = {
   tango: [
     'The cabeceo is an invitation by eye contact and a small nod across the room. It lets anyone say yes or no quietly.',
     'Between tandas a short non tango song plays. It is called the cortina, and it is your cue to change partners or rest.',
@@ -156,7 +164,7 @@ const MORE_TIDBITS: Record<GoalId, string[]> = {
   ],
 };
 
-const TIP_DETAILS: Record<GoalId, TipDetail[]> = {
+export const TIP_DETAILS: Record<GoalId, TipDetail[]> = {
   tango: [
     { title: 'Wear shoes that can pivot.', detail: 'Leather or suede soles turn on the floor. Sneakers grip and fight you.' },
     { title: 'Soft arms, connected chest.', detail: 'The embrace is a hug that listens. Relax the shoulders and breathe.' },
@@ -209,7 +217,7 @@ const TIP_DETAILS: Record<GoalId, TipDetail[]> = {
   ],
 };
 
-const PLACES: Record<GoalId, Place> = {
+export const PLACES: Record<GoalId, Place> = {
   tango: {
     name: 'Studio Compás',
     what: 'Beginner class',
@@ -312,7 +320,7 @@ const PLACES: Record<GoalId, Place> = {
   },
 };
 
-const EVENTS: Record<GoalId, LocalEvent[]> = {
+export const EVENTS: Record<GoalId, LocalEvent[]> = {
   tango: [
     {
       title: 'Milonga del Viernes',
@@ -456,7 +464,7 @@ const EVENTS: Record<GoalId, LocalEvent[]> = {
   ],
 };
 
-const MILESTONES: Record<GoalId, { done: number; total: number; milestone: string; unit: string }> = {
+export const MILESTONES: Record<GoalId, { done: number; total: number; milestone: string; unit: string }> = {
   tango: { done: 6, total: 8, milestone: '8 classes, the basic 8 feels easy', unit: 'classes' },
   paris: { done: 2, total: 5, milestone: 'Trip dates picked', unit: 'small steps' },
   french: { done: 7, total: 10, milestone: '10 café phrases by heart', unit: 'phrases' },
