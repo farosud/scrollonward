@@ -19,6 +19,12 @@ const fetchSpy = jest.fn(async () => {
   throw new Error('no network in tests');
 });
 
+/** A token shaped like a JWT (header.claims.signature, base64url) with these claims. Not a real key. */
+function token(claims: Record<string, string>): string {
+  const body = globalThis.btoa(JSON.stringify(claims)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `x.${body}.y`;
+}
+
 function setEnv(url?: string, key?: string) {
   if (url === undefined) delete process.env[URL_VAR];
   else process.env[URL_VAR] = url;
@@ -35,12 +41,14 @@ function load() {
     registry: typeof import('@/src/services/registry');
   };
   jest.isolateModules(() => {
+    /* eslint-disable @typescript-eslint/no-require-imports -- a fresh module registry needs require */
     modules = {
       config: require('../config'),
       client: require('../client'),
       service: require('../service'),
       registry: require('@/src/services/registry'),
     };
+    /* eslint-enable @typescript-eslint/no-require-imports */
   });
   return modules;
 }
@@ -63,6 +71,13 @@ beforeEach(() => {
 afterAll(() => {
   globalThis.fetch = realFetch;
   setEnv(saved.url, saved.key);
+});
+
+describe('the test environment', () => {
+  it('starts every test file with the backend env cleared, whatever the shell has set', () => {
+    // jest.setup.js: a developer with the project configured still runs the suite local-only.
+    expect(saved).toEqual({ url: undefined, key: undefined });
+  });
 });
 
 describe('with no env vars', () => {
@@ -109,13 +124,13 @@ describe('with no env vars', () => {
 describe('the key', () => {
   it('takes a publishable key or an anon token', () => {
     const { config } = load();
-    const anon = `x.${Buffer.from(JSON.stringify({ role: 'anon' })).toString('base64url')}.y`;
+    const anon = token({ role: 'anon' });
     expect(config.isPublicKey('sb_publishable_abc')).toBe(true);
     expect(config.isPublicKey(anon)).toBe(true);
   });
 
   it('refuses a key that is not public, and stays local-only', () => {
-    const elevated = `x.${Buffer.from(JSON.stringify({ role: 'service_role' })).toString('base64url')}.y`;
+    const elevated = token({ role: 'service_role' });
     for (const key of ['sb_secret_abc', elevated]) {
       setEnv('https://abc.supabase.co', key);
       const { config, client } = load();
@@ -174,16 +189,28 @@ describe('configured', () => {
     }
   });
 
-  it('runs in a browser', () => {
+  it('runs in a browser, and sends what is waiting when the page is left', () => {
     const os = Platform.OS;
     Platform.OS = 'web';
+    const holder = globalThis as unknown as { window: { addEventListener?: unknown; removeEventListener?: unknown } };
+    const { addEventListener, removeEventListener } = holder.window;
+    const added = jest.fn();
+    const removed = jest.fn();
+    holder.window.addEventListener = added;
+    holder.window.removeEventListener = removed;
     try {
-      const { client } = load();
+      const { client, service } = load();
       expect(client.canRunBackend()).toBe(true);
       expect(client.getBackendClient()).not.toBeNull();
+      const stop = service.createBackendService().start(jest.fn());
+      expect(added).toHaveBeenCalledWith('pagehide', expect.any(Function));
+      stop();
+      expect(removed).toHaveBeenCalledWith('pagehide', added.mock.calls[0][1]);
       client.resetBackendClient();
     } finally {
       Platform.OS = os;
+      holder.window.addEventListener = addEventListener;
+      holder.window.removeEventListener = removeEventListener;
     }
   });
 

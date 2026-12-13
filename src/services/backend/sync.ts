@@ -630,6 +630,8 @@ export function createSyncEngine(options: SyncEngineOptions) {
     },
 
     stop(): void {
+      // A run still out must not note server rows as taken in when nobody is left to take them in.
+      epoch++;
       started = false;
       apply = null;
       clearTimers();

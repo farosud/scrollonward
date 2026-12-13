@@ -138,6 +138,22 @@ describe('signing in', () => {
     expect(server.rows('profiles')[0]).toMatchObject({ id: user.id });
   });
 
+  it('adopts a stored email session, even with anonymous sign-ins disabled', async () => {
+    const server = createFakeSupabase({ anonymousSignIns: false });
+    const user: AuthUser = { id: 'account-1', is_anonymous: false, email: 'ana@example.com' };
+    const phone = device(server, { state: sampleState(), user });
+    await phone.open();
+    expect(phone.client.auth.signIns).toBe(0);
+    expect(phone.status()).toMatchObject({ status: 'synced', account: 'account', pending: false });
+    expect(server.rows('profiles')[0]).toMatchObject({ id: 'account-1', name: 'Ana' });
+    expect(alive(server, 'goals').map((g) => g.user_id)).toEqual(['account-1', 'account-1', 'account-1']);
+
+    clock += 1000;
+    await phone.editAndPush({ city: 'Salta' });
+    expect(server.rows('profiles')[0]).toMatchObject({ city: 'Salta', client_updated_at: iso(clock) });
+    expect(phone.client.auth.signIns).toBe(0);
+  });
+
   it('reports a linked account as an account, with the same user and rows', async () => {
     const server = createFakeSupabase();
     const phone = device(server, { state: sampleState() });
@@ -838,6 +854,29 @@ describe('listeners', () => {
     stop();
     await phone.engine.sync();
     expect(seen).toEqual(['syncing', 'synced']);
+  });
+
+  it('does not count a pull as taken in when it comes back after stop', async () => {
+    const server = createFakeSupabase();
+    const { phone, tablet } = await pair(server);
+    clock += 1000;
+    await tablet.editAndPush({ city: 'Salta' });
+
+    const release = server.hold();
+    const run = phone.engine.sync();
+    await jest.advanceTimersByTimeAsync(0);
+    phone.engine.stop();
+    release();
+    await run;
+    expect(phone.state.city).toBe('Mendoza');
+    expect(phone.applied).toBe(0);
+
+    // The next start reads it again instead of sending the old city over it.
+    const again = device(server, { state: phone.state, store: phone.store, user: phone.client.auth.user() });
+    await again.open();
+    expect(again.state.city).toBe('Salta');
+    expect(server.rows('profiles')[0]).toMatchObject({ city: 'Salta' });
+    expect(jest.getTimerCount()).toBe(1); // only the pause after the applied change
   });
 
   it('does nothing before start and after stop', async () => {

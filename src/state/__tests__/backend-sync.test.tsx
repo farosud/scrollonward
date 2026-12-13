@@ -4,7 +4,7 @@
  * the app state and in local storage, like any other edit.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { act } from 'react';
+import React, { act, useEffect } from 'react';
 import { Text } from 'react-native';
 import { createRoot, type Root } from 'test-renderer';
 
@@ -20,10 +20,14 @@ import { STORAGE_KEY, saveState } from '../storage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+/** The app as the screen last saw it. */
 let app: ReturnType<typeof useApp>;
 function Screen() {
-  app = useApp();
-  return <Text>{`${app.phase}:${app.name}:${app.goalIds.join(',')}`}</Text>;
+  const seen = useApp();
+  useEffect(() => {
+    app = seen;
+  });
+  return <Text>{`${seen.phase}:${seen.name}:${seen.goalIds.join(',')}`}</Text>;
 }
 
 const tree = (

@@ -7,7 +7,7 @@
  * loaded, so nothing is created while the static web export renders.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { defaults, migrate, type Persisted } from '@/src/state/schema';
 import { SCHEMA_VERSION } from '@/src/state/storage';
@@ -102,8 +102,14 @@ export function createBackendService(): BackendService {
         if (next === 'active') void made.sync();
         else void made.flush();
       });
+      // A closing tab: stamp and send what is waiting. If the request does not make it out,
+      // the edit is in the notes (or found again from the stored state) and goes on the next start.
+      const leave = () => void made.flush();
+      const web = Platform.OS === 'web' && typeof window !== 'undefined';
+      if (web) window.addEventListener('pagehide', leave);
       return () => {
         sub.remove();
+        if (web) window.removeEventListener('pagehide', leave);
         made.stop();
       };
     },
