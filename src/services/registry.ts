@@ -7,6 +7,7 @@ import { Platform } from 'react-native';
 
 import { createEngineServices } from '@/src/engine/service';
 
+import { createBackendService } from './backend/service';
 import { createFeedText } from './ai/feedText';
 import { aiEnabled, createAiService } from './ai/select';
 import { createIntentService } from './intent/service';
@@ -45,6 +46,8 @@ export function createDefaultServices(): Services {
     imageGen: mockImageGen,
     purchases: mockPurchases,
     analytics: createMockAnalytics(),
+    // Local-only (a no-op) unless both EXPO_PUBLIC_SUPABASE_ env vars are set.
+    backend: createBackendService(),
   };
 }
 

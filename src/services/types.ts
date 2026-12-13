@@ -3,6 +3,7 @@ import type { CardType, Drop, DropInput, FeedPage, GoalId, LifeArea, Place } fro
 import type { FeedItem } from '@/src/data/feed';
 import type { GoalId as DemoGoalId, PlanId, Region, SubscriptionStatus } from '@/src/types';
 
+import type { BackendService } from './backend/service';
 import type { AiGoalService } from './ai/types';
 import type { PlanOffer } from './subscriptions';
 import type { Unfurled } from './unfurl/parse';
@@ -86,4 +87,8 @@ export type Services = {
   imageGen: ImageGenService;
   purchases: PurchasesService;
   analytics: AnalyticsService;
+  /** Account and sync (Supabase). A local-only no-op when not configured. */
+  backend: BackendService;
 };
+
+export type { BackendService };
