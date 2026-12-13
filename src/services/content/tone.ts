@@ -12,7 +12,7 @@ import type { ContentItem } from './types';
 const BLOCKED: RegExp[] = [
   /\b(?:suck|sucks|sucked|stupid|idiots?|dumb|losers?|pathetic|worthless|ugly|lazy|hate|hated|hates|trash|garbage|cringe|embarrassing|humiliat\w*|shame\w*)\b/i,
   /\b(?:kill(?:s|ed|ing)?|destroy(?:s|ed|ing)?|toxic|nightmare|disaster|horrible|terrible|awful)\b/i,
-  /\b(?:belly fat|fat burn\w*|burn fat|lose weight fast|weight loss hack|skinny|bikini body|shred(?:ded)?|no excuses|detox|crash diet|guilt[- ]free|cheat (?:day|meal))\b/i,
+  /\b(?:belly fat|fat burn\w*|burn fat|lose weight fast|weight loss hack|skinny|bikini body|shred(?:ded)?|no excuses|detox (?:diet|tea|cleanse)|juice cleanse|crash diet|guilt[- ]free|cheat (?:day|meal))\b/i,
   /\b(?:scam|gone wrong|exposed|you won'?t believe|clickbait|quit(?:ting)? forever)\b/i,
   /\b(?:est[uú]pid[oa]s?|idiotas?|odio|fracasad[oa]s?|horrible|basura|verg[uü]enza|in[uú]til(?:es)?|adelgaza\w* r[aá]pido|quema\w* grasa)\b/i,
 ];
@@ -25,7 +25,6 @@ const REWRITES: [RegExp, string][] = [
   [/\b(?:common\s+|biggest\s+|worst\s+)*mistakes\s+to\s+avoid\b/gi, 'things to get right'],
   [/\b(?:common\s+|biggest\s+|worst\s+)*mistakes\b/gi, 'easy fixes'],
   [/\bmistake\b/gi, 'easy fix'],
-  [/\bstop\s+(\w+ing)\b/gi, 'a kinder way than $1'],
   [/\bbad habits\b/gi, 'habits to upgrade'],
   [/\bwhy you (?:can'?t|cannot|fail to)\b/gi, 'how to'],
   [/\b(?:fail|fails|failed|failing|failure|failures)\b/gi, 'learning curve'],

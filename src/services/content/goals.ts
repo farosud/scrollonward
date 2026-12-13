@@ -42,7 +42,7 @@ const LEADING_VERB =
 /** "Dance salsa" -> "Salsa", "Go to a milonga" -> "Milonga". */
 export function shortName(name: string): string {
   const rest = name.trim().replace(LEADING_VERB, '').trim();
-  const pick = rest.length >= 3 ? rest : name.trim();
+  const pick = rest.length >= 2 ? rest : name.trim();
   const words = pick.split(/\s+/).slice(0, 3).join(' ');
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
