@@ -4,6 +4,7 @@ import { subscriptionFromCustomerInfo, hasPlus, planOfProduct, customerInfoFromS
 import { MOCK_PURCHASE_DELAY_MS, MOCK_STORE_KEY, createMockPurchases, parsePurchasesScenario, type MockStorage, type PurchasesScenario } from '../mock';
 import { packageForPlan } from '../prices';
 import { ENTITLEMENT_ID, PurchasesError, isPurchasesError, type CustomerInfo, type Package } from '../types';
+import type { SubscriptionState } from '@/src/domain/subscription';
 import type { PlanId } from '@/src/types';
 
 const DAY = 86_400_000;
@@ -259,6 +260,136 @@ describe('scenarios', () => {
     expect(error.code).toBe('already_purchased');
     expect(hasPlus(error.customerInfo!)).toBe(true);
     expect(hasPlus(await store.getCustomerInfo())).toBe(true);
+  });
+});
+
+describe('a plan the app held before the store existed', () => {
+  const trial = (plan: PlanId, endsIn: number): SubscriptionState => ({
+    status: 'trial',
+    planId: plan,
+    startedAt: new Date(START + (endsIn - 7) * DAY).toISOString(),
+    trialEndsAt: new Date(START + endsIn * DAY).toISOString(),
+  });
+
+  it('takes in a running trial as the account’s own purchase', async () => {
+    const { store, state, storage } = setup();
+    const held = trial('annual', 5);
+    await store.adoptForDemo?.(held);
+
+    const info = await store.getCustomerInfo();
+    expect(info.entitlements.active[ENTITLEMENT_ID]).toMatchObject({ isActive: true, periodType: 'trial', productIdentifier: 'so_plus_annual' });
+    expect(state(info)).toEqual(held);
+    expect(JSON.parse(storage.data.get(MOCK_STORE_KEY)!)).toEqual({ version: 1, owned: { productIdentifier: 'so_plus_annual', state: held }, synced: true });
+
+    // The next start, and a restore, find the same plan.
+    const again = setup('ok', storage);
+    expect(again.state(await again.store.getCustomerInfo())).toEqual(held);
+    expect(again.state(await again.store.restorePurchases())).toEqual(held);
+  });
+
+  it('moves a trial whose end has passed on to the paid plan, and keeps renewing it', async () => {
+    const { store, state, clock } = setup();
+    await store.adoptForDemo?.(trial('monthly', -2));
+    expect(state(await store.getCustomerInfo())).toEqual({
+      status: 'active',
+      planId: 'monthly',
+      startedAt: new Date(START - 2 * DAY).toISOString(),
+      renewsAt: new Date(START + 28 * DAY).toISOString(),
+    });
+    clock.now += 40 * DAY;
+    expect(state(await store.getCustomerInfo())).toMatchObject({ status: 'active', renewsAt: new Date(START + 58 * DAY).toISOString() });
+  });
+
+  it('takes in an active plan and the win-back', async () => {
+    const active: SubscriptionState = { status: 'active', planId: 'winback', startedAt: new Date(START - 10 * DAY).toISOString(), renewsAt: new Date(START + 355 * DAY).toISOString() };
+    const { store, state } = setup();
+    await store.adoptForDemo?.(active);
+    const info = await store.getCustomerInfo();
+    expect(info.activeSubscriptions).toEqual(['so_plus_annual_winback']);
+    expect(state(info)).toEqual(active);
+  });
+
+  it('has nothing to take in from a free state', async () => {
+    const { store, storage } = setup();
+    await store.adoptForDemo?.({ status: 'none' });
+    expect(storage.data.has(MOCK_STORE_KEY)).toBe(false);
+    expect(hasPlus(await store.getCustomerInfo())).toBe(false);
+  });
+
+  it('brings back a plan ended with no record in the store: this store never lapses one, so it was ended by mistake', async () => {
+    const { store, state, storage, clock } = setup();
+    const expiredAt = new Date(START - 3 * DAY).toISOString();
+    await store.adoptForDemo?.({ status: 'expired', planId: 'monthly', expiredAt });
+
+    const active = { status: 'active', planId: 'monthly', startedAt: expiredAt, renewsAt: new Date(START + 27 * DAY).toISOString() };
+    const info = await store.getCustomerInfo();
+    expect(info.entitlements.active[ENTITLEMENT_ID]).toMatchObject({ isActive: true, periodType: 'normal', productIdentifier: 'so_plus_monthly' });
+    expect(state(info)).toEqual(active);
+    expect(JSON.parse(storage.data.get(MOCK_STORE_KEY)!)).toEqual({ version: 1, owned: { productIdentifier: 'so_plus_monthly', state: active }, synced: true });
+
+    // Moved on by the clock like any active plan, and found by a restore on the next start.
+    clock.now += 40 * DAY;
+    const again = setup('ok', storage);
+    again.clock.now = clock.now;
+    expect(again.state(await again.store.restorePurchases())).toMatchObject({ status: 'active', planId: 'monthly', renewsAt: new Date(START + 57 * DAY).toISOString() });
+  });
+
+  it('brings back one ended long ago as a plan renewed up to today', async () => {
+    const { store, state } = setup();
+    await store.adoptForDemo?.({ status: 'expired', planId: 'annual', expiredAt: new Date(START - 400 * DAY).toISOString() });
+    expect(state(await store.getCustomerInfo())).toMatchObject({ status: 'active', planId: 'annual', renewsAt: new Date(START + 330 * DAY).toISOString() });
+  });
+
+  it('leaves an account alone that has a record of its own', async () => {
+    const { store, pkg, state, storage } = setup();
+    await store.purchasePackage(await pkg('monthly'));
+    await store.adoptForDemo?.(trial('annual', 5));
+    expect(state(await store.getCustomerInfo())).toMatchObject({ status: 'trial', planId: 'monthly' });
+
+    // A plan the store says has lapsed stays lapsed.
+    const lapsed = { status: 'expired', planId: 'annual', expiredAt: new Date(START - DAY).toISOString() };
+    storage.data.set(MOCK_STORE_KEY, JSON.stringify({ version: 1, owned: { productIdentifier: 'so_plus_annual', state: lapsed }, synced: true }));
+    await store.adoptForDemo?.(trial('annual', 5));
+    expect(subscriptionFromCustomerInfo(await store.getCustomerInfo(), trial('annual', 5), START)).toEqual(lapsed);
+    // And an ended plan the app holds does not come back against it.
+    await store.adoptForDemo?.({ status: 'expired', planId: 'annual', expiredAt: lapsed.expiredAt });
+    expect(hasPlus(await store.getCustomerInfo())).toBe(false);
+    expect(JSON.parse(storage.data.get(MOCK_STORE_KEY)!).owned.state).toEqual(lapsed);
+  });
+
+  it('then behaves like any purchase: not sold twice, replaced by another plan, gone after a reset', async () => {
+    const { store, pkg, state, storage } = setup();
+    await store.adoptForDemo?.(trial('annual', 5));
+    const error = await failure(store.purchasePackage(await pkg('annual')));
+    expect(error.code).toBe('already_purchased');
+    expect(hasPlus(error.customerInfo!)).toBe(true);
+
+    const { customerInfo } = await store.purchasePackage(await pkg('monthly'));
+    expect(state(customerInfo)).toMatchObject({ status: 'trial', planId: 'monthly' });
+
+    await store.resetForDemo?.();
+    expect(storage.data.has(MOCK_STORE_KEY)).toBe(false);
+    expect(hasPlus(await store.getCustomerInfo())).toBe(false);
+  });
+
+  it('restorable: with nothing held the account’s own plan still waits for a restore', async () => {
+    const { store, state } = setup('restorable');
+    await store.adoptForDemo?.({ status: 'none' });
+    expect(hasPlus(await store.getCustomerInfo())).toBe(false);
+    expect(state(await store.restorePurchases())).toMatchObject({ status: 'active', planId: 'annual' });
+  });
+
+  it('never fails: a plan that cannot be saved is just not taken in', async () => {
+    const broken: MockStorage = {
+      getItem: async () => null,
+      setItem: async () => {
+        throw new Error('disk');
+      },
+      removeItem: async () => undefined,
+    };
+    const store = createMockPurchases({ storage: broken, delayMs: 0, now: () => START });
+    await expect(store.adoptForDemo?.(trial('annual', 5))).resolves.toBeUndefined();
+    expect(hasPlus(await store.getCustomerInfo())).toBe(false);
   });
 });
 

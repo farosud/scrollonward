@@ -183,9 +183,9 @@ export function PaywallScreen({
     } else if (mode === 'paywall') {
       app.setPhase('winback');
     } else {
-      // Soft close still lets them into the app: the board, drops and Explore are free.
+      // Soft close still lets them into the app. app/index.tsx opens it on the board: the feed is locked without Plus.
       app.setPhase('app');
-      app.showToast('Board stays free. Scroll needs Plus.');
+      if (!app.isPro) app.showToast('Board stays free. Scroll needs Plus.');
     }
   };
 
@@ -338,6 +338,11 @@ export function PaywallScreen({
         </View>
       </ScrollView>
 
+      {/* Messages sit just above the sheet, clear of the plans and the button in it. */}
+      <View style={styles.toastAnchor} pointerEvents="none">
+        <Toast message={app.toast} bottom={12} />
+      </View>
+
       <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 12) + 2 }]}>
         <View style={styles.column}>
           {plansInSheet ? plans : null}
@@ -400,6 +405,7 @@ export function PaywallScreen({
                   onPress={close}
                   accessibilityRole="button"
                   accessibilityLabel="Not now"
+                  testID="paywall-not-now"
                   hitSlop={6}
                 >
                   <Text style={styles.link}>Not now</Text>
@@ -501,7 +507,6 @@ export function PaywallScreen({
           </View>
         </View>
       </Modal>
-      <Toast message={app.toast} />
     </View>
   );
 }
@@ -597,6 +602,7 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     fontFamily: fonts.sans,
   },
+  toastAnchor: { height: 0, zIndex: 1 },
   sheet: {
     backgroundColor: colors.white,
     borderTopLeftRadius: 28,

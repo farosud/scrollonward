@@ -12,7 +12,7 @@ import PlanScreen from '@/app/(tabs)/plan';
 import ProfileScreen from '@/app/(tabs)/profile';
 import { createMemoryAnalytics, type MemoryAnalytics } from '@/src/services/analytics/adapters';
 import { resetFirstTimes } from '@/src/services/analytics/track';
-import { createMockPurchases, type PurchasesScenario } from '@/src/services/purchases/mock';
+import { MOCK_STORE_KEY, createMockPurchases, type PurchasesScenario } from '@/src/services/purchases/mock';
 import { getServices, resetServices, setServices } from '@/src/services/registry';
 import type { FeedRequest } from '@/src/services/types';
 import { defaults, type Persisted } from '@/src/state/schema';
@@ -254,14 +254,37 @@ describe('with Plus', () => {
 });
 
 describe('the store is the source of truth', () => {
-  it('a stored plan the store knows nothing about has ended: the gate comes back', async () => {
-    // Saved by hand, never bought: what a state from another install would look like.
-    const trialEndsAt = new Date(NOW + 5 * DAY).toISOString();
-    await saveState(inApp({ subscription: { status: 'trial', planId: 'annual', startedAt: new Date(NOW - 2 * DAY).toISOString(), trialEndsAt } }));
+  const trial: Persisted['subscription'] = { status: 'trial', planId: 'annual', startedAt: new Date(NOW - 2 * DAY).toISOString(), trialEndsAt: new Date(NOW + 5 * DAY).toISOString() };
+
+  it('a plan the store says has lapsed has ended: the gate comes back', async () => {
+    const expiredAt = new Date(NOW - DAY).toISOString();
+    await AsyncStorage.setItem(MOCK_STORE_KEY, JSON.stringify({ version: 1, synced: true, owned: { productIdentifier: 'so_plus_annual', state: { status: 'expired', planId: 'annual', expiredAt } } }));
+    await saveState(inApp({ subscription: trial }));
     await h.render(<FeedScreen />);
     await h.tick(300);
 
     expect(h.exists('plus-gate-feed')).toBe(true);
-    expect((await storedState()).subscription).toMatchObject({ status: 'expired', planId: 'annual' });
+    expect((await storedState()).subscription).toEqual({ status: 'expired', planId: 'annual', expiredAt });
+  });
+
+  it('a demo plan saved as ended with nothing in the store was ended by mistake: the tab opens again', async () => {
+    await saveState(inApp({ subscription: { status: 'expired', planId: 'annual', expiredAt: new Date(NOW - DAY).toISOString() } }));
+    await h.render(<FeedScreen />);
+    await h.tick(300);
+
+    expect(h.exists('plus-gate-feed')).toBe(false);
+    expect(feedRequests().length).toBeGreaterThan(0);
+    expect((await storedState()).subscription).toMatchObject({ status: 'active', planId: 'annual' });
+  });
+
+  it('a demo trial from a build older than the mock store stays a trial: the tab stays open', async () => {
+    // Those builds kept the purchase in the app's state, and the store has no record of it.
+    await saveState(inApp({ subscription: trial }));
+    await h.render(<FeedScreen />);
+    await h.tick(300);
+
+    expect(h.exists('plus-gate-feed')).toBe(false);
+    expect(feedRequests().length).toBeGreaterThan(0);
+    expect((await storedState()).subscription).toEqual(trial);
   });
 });

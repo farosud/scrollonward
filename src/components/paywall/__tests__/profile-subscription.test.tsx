@@ -9,10 +9,10 @@ import React from 'react';
 import ProfileScreen from '@/app/(tabs)/profile';
 import { formatDay } from '@/src/domain';
 import { createMemoryAnalytics, type MemoryAnalytics } from '@/src/services/analytics/adapters';
-import { createMockPurchases, type PurchasesScenario } from '@/src/services/purchases/mock';
+import { MOCK_STORE_KEY, createMockPurchases, type PurchasesScenario } from '@/src/services/purchases/mock';
 import { resetServices, setServices } from '@/src/services/registry';
 import { defaults, type Persisted } from '@/src/state/schema';
-import { saveState } from '@/src/state/storage';
+import { LEGACY_KEY, STORAGE_KEY, saveState } from '@/src/state/storage';
 import { givePlus } from '@/src/testing/purchases';
 import { fakeRouter } from '@/src/testing/router';
 import { createHarness, storedState, type Harness } from '@/src/testing/screens';
@@ -112,13 +112,99 @@ describe('the subscription card in Profile', () => {
     expect(h.labels('button')).toEqual(expect.arrayContaining(['Manage subscription', 'Restore purchases']));
   });
 
-  it('after a plan ended: says so plainly, and Plus is still on offer', async () => {
-    await saveState(inApp({ subscription: { status: 'expired', planId: 'annual', expiredAt: new Date(NOW - DAY).toISOString() } }));
+  it('after a plan ended in the store: says so plainly, and Plus is still on offer', async () => {
+    const ended = { status: 'expired', planId: 'annual', expiredAt: new Date(NOW - DAY).toISOString() } as const;
+    await AsyncStorage.setItem(MOCK_STORE_KEY, JSON.stringify({ version: 1, synced: true, owned: { productIdentifier: 'so_plus_annual', state: ended } }));
+    await saveState(inApp({ subscription: ended }));
     await h.render(<ProfileScreen />);
+    await h.tick(300);
     const screen = h.screen();
     expect(screen).toContain('ENDED');
     expect(screen).toContain('Your Plus plan has ended. Your board, drops and suggestions stay free, and Plus is here whenever you want it.');
     expect(h.find('profile-see-plans')).not.toBeNull();
+    expect((await storedState()).subscription).toEqual(ended);
+  });
+
+  it('a demo plan ended by mistake (saved as ended, nothing in the store) is back: "ACTIVE", not "ENDED"', async () => {
+    // What the first build with the mock store left behind after opening an older build's trial.
+    await saveState(inApp({ subscription: { status: 'expired', planId: 'annual', expiredAt: new Date(NOW - DAY).toISOString() } }));
+    await h.render(<ProfileScreen />);
+    await h.tick(300);
+
+    const screen = h.screen();
+    expect(screen).toContain('ACTIVE');
+    expect(screen).toContain('Annual · $59.99 / year');
+    expect(screen).toContain(`Renews ${formatDay(new Date(NOW + 364 * DAY).toISOString())} at $59.99 / year. Cancel any time.`);
+    expect(screen).not.toContain('ENDED');
+    expect(screen).not.toContain('Your Plus plan has ended');
+    expect(h.find('profile-see-plans')).toBeNull();
+    expect((await storedState()).subscription).toMatchObject({ status: 'active', planId: 'annual' });
+  });
+
+  describe('a demo trial from a build older than the mock store', () => {
+    /** A document as schema version 1 wrote it: the subscription as `{ kind, plan, endsAt }`, nothing in the store. */
+    const saveV1 = (subscription: unknown) => AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, savedAt: 1, state: { ...inApp(), subscription } }));
+
+    it('still running: shows the trial and its end date, not "ENDED"', async () => {
+      await saveV1({ kind: 'trial', plan: 'annual', endsAt: 'Dec 18, 2026' });
+      await h.render(<ProfileScreen />);
+      await h.tick(300);
+
+      const screen = h.screen();
+      expect(screen).toContain('FREE TRIAL');
+      expect(screen).toContain('Plus trial');
+      expect(screen).toContain('Free trial ends Dec 18, 2026. Then $59.99 / year unless you cancel. We remind you 2 days before.');
+      expect(screen).not.toContain('ENDED');
+      expect(screen).not.toContain('Your Plus plan has ended');
+      expect(h.find('profile-see-plans')).toBeNull();
+      expect((await storedState()).subscription).toMatchObject({ status: 'trial', planId: 'annual' });
+    });
+
+    it('from the first demo (the legacy key, a monthly trial): the same', async () => {
+      const { languages: _languages, ...first } = inApp();
+      await AsyncStorage.setItem(LEGACY_KEY, JSON.stringify({ ...first, language: 'English', subscription: { kind: 'trial', plan: 'monthly', endsAt: 'Dec 15, 2026' } }));
+      await h.render(<ProfileScreen />);
+      await h.tick(300);
+
+      const screen = h.screen();
+      expect(screen).toContain('FREE TRIAL');
+      expect(screen).toContain('Monthly · $12.99 / month');
+      expect(screen).toContain('Free trial ends Dec 15, 2026.');
+      expect(screen).not.toContain('ENDED');
+    });
+
+    it('past its end date: the paid plan it became, renewing, not "ENDED"', async () => {
+      await saveV1({ kind: 'trial', plan: 'annual', endsAt: 'Dec 1, 2026' });
+      await h.render(<ProfileScreen />);
+      await h.tick(300);
+
+      const screen = h.screen();
+      expect(screen).toContain('ACTIVE');
+      expect(screen).toContain('Renews Dec 1, 2027 at $59.99 / year. Cancel any time.');
+      expect(screen).not.toContain('ENDED');
+      expect(screen).not.toContain('FREE TRIAL');
+      expect((await storedState()).subscription).toMatchObject({ status: 'active', planId: 'annual' });
+    });
+
+    it('"Restore purchases" keeps it', async () => {
+      await saveV1({ kind: 'trial', plan: 'annual', endsAt: 'Dec 18, 2026' });
+      await h.render(<ProfileScreen />);
+      await h.press('Restore purchases');
+      expect(h.screen()).toContain('Purchases restored. Plus is on.');
+      expect(h.screen()).toContain('Free trial ends Dec 18, 2026.');
+    });
+
+    it('lapsed in the store: that one does read "ENDED"', async () => {
+      const expiredAt = new Date(NOW - DAY).toISOString();
+      await AsyncStorage.setItem(MOCK_STORE_KEY, JSON.stringify({ version: 1, synced: true, owned: { productIdentifier: 'so_plus_annual', state: { status: 'expired', planId: 'annual', expiredAt } } }));
+      await saveV1({ kind: 'trial', plan: 'annual', endsAt: 'Dec 18, 2026' });
+      await h.render(<ProfileScreen />);
+      await h.tick(300);
+
+      expect(h.screen()).toContain('ENDED');
+      expect(h.screen()).toContain('Your Plus plan has ended.');
+      expect((await storedState()).subscription).toEqual({ status: 'expired', planId: 'annual', expiredAt });
+    });
   });
 
   it('"Restore purchases" with nothing to restore says so', async () => {

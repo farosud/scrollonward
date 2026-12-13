@@ -18,7 +18,7 @@ import { givePlus } from '@/src/testing/purchases';
 
 import { AppProvider, HydrationGate, useApp } from '../AppContext';
 import { defaults, migrate, migrateSubscription } from '../schema';
-import { SCHEMA_VERSION, STORAGE_KEY, loadState, saveState } from '../storage';
+import { LEGACY_KEY, SCHEMA_VERSION, STORAGE_KEY, loadState, saveState } from '../storage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -253,17 +253,209 @@ describe('the provider and the store', () => {
     expect(text()).toContain('active:plus');
   });
 
-  it('ends a plan the store does not know: a version 1 demo trial reads as ended after the first start', async () => {
-    await AsyncStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ version: 1, savedAt: 1, state: { ...defaults, phase: 'app', subscription: { kind: 'trial', plan: 'annual', endsAt: 'Dec 20, 2026' } } }),
-    );
-    await start();
-    expect(text()).toContain('expired:free');
-    await tick(300);
-    const saved = await stored();
-    expect(saved.version).toBe(2);
-    expect(saved.state.subscription).toMatchObject({ status: 'expired', planId: 'annual' });
+  describe('a demo plan from a build older than the mock store', () => {
+    // Those builds kept the purchase in the app's state and wrote nothing under the store's key.
+    const saveV1 = (subscription: unknown) =>
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, savedAt: 1, state: { ...defaults, phase: 'app', subscription } }));
+    const restart = async () => {
+      await act(async () => root.unmount());
+      root = createRoot();
+      await start();
+    };
+
+    it('keeps a version 1 trial that is still running, with its end date', async () => {
+      await saveV1({ kind: 'trial', plan: 'annual', endsAt: 'Dec 18, 2026' });
+      await start();
+      expect(text()).toContain('trial:plus');
+      await tick(300);
+
+      const saved = await stored();
+      expect(saved.version).toBe(2);
+      const sub = saved.state.subscription;
+      if (sub.status !== 'trial') throw new Error(`Expected a trial, got ${sub.status}.`);
+      expect(sub.planId).toBe('annual');
+      expect(formatDay(sub.trialEndsAt)).toBe('Dec 18, 2026');
+      expect(formatDay(sub.startedAt)).toBe('Dec 11, 2026');
+    });
+
+    it('keeps a trial from the first demo, stored under the legacy key', async () => {
+      const { languages: _languages, ...first } = defaults;
+      await AsyncStorage.setItem(LEGACY_KEY, JSON.stringify({ ...first, language: 'English', phase: 'app', subscription: { kind: 'trial', plan: 'monthly', endsAt: 'Dec 15, 2026' } }));
+      await start();
+      expect(text()).toContain('trial:plus');
+      await tick(300);
+
+      const sub = (await stored()).state.subscription;
+      if (sub.status !== 'trial') throw new Error(`Expected a trial, got ${sub.status}.`);
+      expect(sub.planId).toBe('monthly');
+      expect(formatDay(sub.trialEndsAt)).toBe('Dec 15, 2026');
+    });
+
+    it('moves an old trial whose end has passed on to the paid plan, like any other trial', async () => {
+      await saveV1({ kind: 'trial', plan: 'annual', endsAt: 'Dec 1, 2026' });
+      await start();
+      expect(text()).toContain('active:plus');
+      await tick(300);
+
+      const sub = (await stored()).state.subscription;
+      if (sub.status !== 'active') throw new Error(`Expected an active plan, got ${sub.status}.`);
+      expect(sub.planId).toBe('annual');
+      expect(formatDay(sub.startedAt)).toBe('Dec 1, 2026');
+      expect(formatDay(sub.renewsAt)).toBe('Dec 1, 2027');
+    });
+
+    it('does the same for a version 2 trial the store has no record of', async () => {
+      const ended = NOW - 2 * DAY;
+      await saveState({ ...defaults, phase: 'app', subscription: { status: 'trial', planId: 'monthly', startedAt: new Date(ended - 3 * DAY).toISOString(), trialEndsAt: new Date(ended).toISOString() } });
+      await start();
+      expect(text()).toContain('active:plus');
+      await tick(300);
+      expect((await stored()).state.subscription).toEqual({ status: 'active', planId: 'monthly', startedAt: new Date(ended).toISOString(), renewsAt: new Date(ended + 30 * DAY).toISOString() });
+    });
+
+    it('keeps an old active plan', async () => {
+      await saveV1({ kind: 'active', plan: 'monthly', renewsAt: 'Jan 1, 2027' });
+      await start();
+      expect(text()).toContain('active:plus');
+      await tick(300);
+      const sub = (await stored()).state.subscription;
+      expect(sub).toMatchObject({ status: 'active', planId: 'monthly' });
+      if (sub.status === 'active') expect(formatDay(sub.renewsAt)).toBe('Jan 1, 2027');
+    });
+
+    it('hands the plan to the store, so a refresh, a restore and a restart all agree', async () => {
+      await saveV1({ kind: 'trial', plan: 'annual', endsAt: 'Dec 18, 2026' });
+      await start();
+      expect(JSON.parse((await AsyncStorage.getItem(MOCK_STORE_KEY))!)).toMatchObject({ synced: true, owned: { productIdentifier: 'so_plus_annual', state: { status: 'trial', planId: 'annual' } } });
+
+      await act(async () => onAppState?.('active'));
+      await tick();
+      expect(text()).toContain('trial:plus');
+
+      const restored = await createMockPurchases({ delayMs: 0 }).restorePurchases();
+      await act(async () => {
+        app.applyCustomerInfo(restored);
+      });
+      expect(text()).toContain('trial:plus');
+
+      await tick(300);
+      await restart();
+      expect(text()).toContain('trial:plus');
+      const sub = (await stored()).state.subscription;
+      if (sub.status === 'trial') expect(formatDay(sub.trialEndsAt)).toBe('Dec 18, 2026');
+    });
+
+    it('still ends when the store says the plan lapsed', async () => {
+      await saveV1({ kind: 'trial', plan: 'annual', endsAt: 'Dec 18, 2026' });
+      await start();
+      expect(text()).toContain('trial:plus');
+
+      // Cancelled in the store's own settings while the app was in the background.
+      const expiredAt = new Date(NOW - DAY).toISOString();
+      await AsyncStorage.setItem(MOCK_STORE_KEY, JSON.stringify({ version: 1, synced: true, owned: { productIdentifier: 'so_plus_annual', state: { status: 'expired', planId: 'annual', expiredAt } } }));
+      await act(async () => onAppState?.('active'));
+      await tick(300);
+      expect(text()).toContain('expired:free');
+      expect((await stored()).state.subscription).toEqual({ status: 'expired', planId: 'annual', expiredAt });
+
+      await restart();
+      expect(text()).toContain('expired:free');
+    });
+
+    describe('already ended by the first build with the store', () => {
+      // That build asked the empty store on its first start, saved "expired" and left the store's key unwritten.
+      const expiredAt = new Date(NOW - 2 * DAY).toISOString();
+      const ended = { status: 'expired', planId: 'annual', expiredAt } as const;
+      const active = { status: 'active', planId: 'annual', startedAt: expiredAt, renewsAt: new Date(NOW + 363 * DAY).toISOString() };
+
+      it('comes back as the active plan, and the store takes it in', async () => {
+        await saveState({ ...defaults, phase: 'app', subscription: ended });
+        await start();
+        expect(text()).toContain('active:plus');
+        expect(app.can('feed')).toBe(true);
+        await tick(300);
+        expect((await stored()).state.subscription).toEqual(active);
+        expect(JSON.parse((await AsyncStorage.getItem(MOCK_STORE_KEY))!)).toEqual({ version: 1, synced: true, owned: { productIdentifier: 'so_plus_annual', state: active } });
+
+        // A refresh, a restore and a restart all agree.
+        await act(async () => onAppState?.('active'));
+        await tick();
+        const restored = await createMockPurchases({ delayMs: 0 }).restorePurchases();
+        await act(async () => {
+          app.applyCustomerInfo(restored);
+        });
+        await tick(300);
+        await restart();
+        expect(text()).toContain('active:plus');
+        expect((await stored()).state.subscription).toEqual(active);
+      });
+
+      it('stays ended when the store has a record of its own that says so', async () => {
+        await AsyncStorage.setItem(MOCK_STORE_KEY, JSON.stringify({ version: 1, synced: true, owned: { productIdentifier: 'so_plus_annual', state: ended } }));
+        await saveState({ ...defaults, phase: 'app', subscription: ended });
+        await start();
+        expect(text()).toContain('expired:free');
+        await tick(300);
+        expect((await stored()).state.subscription).toEqual(ended);
+        expect(JSON.parse((await AsyncStorage.getItem(MOCK_STORE_KEY))!).owned.state).toEqual(ended);
+      });
+
+      it('stays ended with a real store, which takes nothing in', async () => {
+        const { adoptForDemo: _adopt, resetForDemo: _reset, ...store } = createMockPurchases({ delayMs: 0 });
+        setServices({ purchases: store });
+        await saveState({ ...defaults, phase: 'app', subscription: ended });
+        await start();
+        expect(text()).toContain('expired:free');
+        expect(await AsyncStorage.getItem(MOCK_STORE_KEY)).toBeNull();
+      });
+
+      it('is forgotten by "Reset demo" once it is back', async () => {
+        await saveState({ ...defaults, phase: 'app', subscription: ended });
+        await start();
+        expect(text()).toContain('active:plus');
+
+        await act(async () => app.resetDemo());
+        await tick(400);
+        expect(text()).toContain('none:free');
+        expect(await AsyncStorage.getItem(MOCK_STORE_KEY)).toBeNull();
+        await restart();
+        expect(text()).toContain('none:free');
+        expect(await AsyncStorage.getItem(MOCK_STORE_KEY)).toBeNull();
+      });
+    });
+
+    it('does not override a store that has its own record', async () => {
+      await givePlus({ plan: 'monthly', now: NOW });
+      await saveV1({ kind: 'trial', plan: 'annual', endsAt: 'Dec 18, 2026' });
+      await start();
+      expect(app.subscription).toMatchObject({ status: 'trial', planId: 'monthly' });
+    });
+
+    it('ends a plan a real store knows nothing about: only the mock store takes one in', async () => {
+      const { adoptForDemo: _adopt, resetForDemo: _reset, ...store } = createMockPurchases({ delayMs: 0 });
+      setServices({ purchases: store });
+      await saveV1({ kind: 'trial', plan: 'annual', endsAt: 'Dec 18, 2026' });
+      await start();
+      expect(text()).toContain('expired:free');
+      await tick(300);
+      expect((await stored()).state.subscription).toMatchObject({ status: 'expired', planId: 'annual' });
+      expect(await AsyncStorage.getItem(MOCK_STORE_KEY)).toBeNull();
+    });
+
+    it('is forgotten by "Reset demo" like any other purchase', async () => {
+      await saveV1({ kind: 'trial', plan: 'annual', endsAt: 'Dec 18, 2026' });
+      await start();
+      expect(text()).toContain('trial:plus');
+
+      await act(async () => app.resetDemo());
+      await tick(400);
+      expect(text()).toContain('none:free');
+      expect(await AsyncStorage.getItem(MOCK_STORE_KEY)).toBeNull();
+
+      await restart();
+      expect(text()).toContain('none:free');
+      expect(await AsyncStorage.getItem(MOCK_STORE_KEY)).toBeNull();
+    });
   });
 
   it('asks the store again when the app comes back to the foreground', async () => {

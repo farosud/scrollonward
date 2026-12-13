@@ -1,8 +1,10 @@
 /**
  * Plus, for tests of screens that need it. The app asks the store on every
- * start, so a test cannot just save a state that says "trial": the store has
- * to say so too. This buys a plan in the mock store (under its real storage
- * key, which `jest.setup.js` keeps in memory), with no delay and no timer.
+ * start and the store's answer wins, so the store has to hold the plan too.
+ * This buys one in the mock store (under its real storage key, which
+ * `jest.setup.js` keeps in memory), with no delay and no timer. A saved state
+ * that says "trial" with nothing in the store is what a build older than the
+ * store left behind: the mock store takes it in (`adoptForDemo`).
  */
 import type { SubscriptionState } from '@/src/domain/subscription';
 import { subscriptionFromCustomerInfo } from '@/src/services/purchases/entitlement';
