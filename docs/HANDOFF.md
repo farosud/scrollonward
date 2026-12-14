@@ -59,9 +59,10 @@ Product call: Feed and Plan are Plus-only; board, drops and Explore are free.
     - generateTips for Dance tango: 200 in 6.5 s, 3 tips.
     - selfie (one goal, the bundled illustration as the photos): 503 image_unavailable. OpenRouter answered 402: "This request's maximum cost exceeds your available credits". The OpenRouter account had about $1.40 of credit left ($350 bought, $348.60 used). Selfies stay on the bundled pictures until credits are added (needs Emi's yes to spend).
   - Cost: OpenRouter key usage went from $0 to about $0.15 across the tests.
-  - Client flags: EXPO_PUBLIC_AI_ENABLED=1 and EXPO_PUBLIC_SELFIE_REMOTE=1 live in the app's gitignored .env.local, not in the repo, so no repo change was needed. Even with them on, the app signs in anonymously to call the functions, and anonymous sign-ins are still off, so real devices fall back to local AI until that setting is turned on (Emi's call).
+  - Client flags: EXPO_PUBLIC_AI_ENABLED=1 and EXPO_PUBLIC_SELFIE_REMOTE=1 live in the app's gitignored .env.local, not in the repo, so no repo change was needed. Even with them on, the app signs in anonymously to call the functions, and anonymous sign-ins were turned ON on Dec 14, 2026 (3:36 PM ART, Emi's yes, via the Supabase Management API), so real devices now reach the live AI.
   - Note: the app gives up on guessGoals after 6 s and on tips after 8 s (DEFAULT_TIMEOUTS in src/services/ai/gemini.ts). Fable took 4.4 to 6.5 s here, so slow answers may fall back to local.
-- **Supabase dashboard:** turn on Authentication > Sign In / Providers > "Allow anonymous sign-ins" so real users sync.
+- **Supabase anonymous sign-ins:** DONE (enabled Dec 14, 2026).
+- **Selfies:** parked by Emi on Dec 14 (OpenRouter credit ~$1.40 left; image calls return 402).
 - **The OpenRouter key was pasted in chat.** Treat it as exposed and rotate it on openrouter.ai before production (it's a 7-day testing key; OpenRouter reports it expires 2027-01-13). After rotating, set the new key with supabase secrets set --env-file.
 - **Accounts still needed:** RevenueCat (create products `so_plus_annual`, `so_plus_monthly`, `so_plus_annual_winback`, entitlement `pro`), Apple Developer ($99/yr) and an EAS dev build for real purchases and TestFlight, and PostHog (optional).
 
