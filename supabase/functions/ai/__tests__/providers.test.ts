@@ -1,7 +1,7 @@
-import { DEFAULT_ANTHROPIC_MODEL, anthropicSchema, buildAnthropicRequest, callAnthropic, readAnthropicResponse, resolveAnthropicModel } from '../anthropic';
+import { DEFAULT_ANTHROPIC_MODEL, THINKING_HEADROOM_TOKENS, anthropicSchema, buildAnthropicRequest, callAnthropic, readAnthropicResponse, resolveAnthropicModel } from '../anthropic';
 import { AiError } from '../errors';
 import type { FetchLike } from '../gemini';
-import { DEFAULT_OPENROUTER_MODEL, buildOpenRouterRequest, callOpenRouter, readOpenRouterResponse, resolveOpenRouterModel } from '../openrouter';
+import { DEFAULT_OPENROUTER_MODEL, buildOpenRouterRequest, callOpenRouter, isAnthropicModel, readOpenRouterResponse, resolveOpenRouterModel } from '../openrouter';
 import { selectProvider } from '../provider';
 import { buildPrompt } from '../prompts';
 import type { ModelPrompt } from '../schema';
@@ -90,6 +90,14 @@ describe('openrouter', () => {
     expect(body.messages).toEqual([{ role: 'system', content: 'Be kind.' }, { role: 'user', content: 'tango' }]);
     expect(body.response_format).toEqual({ type: 'json_schema', json_schema: { name: 'scrollonward_answer', strict: true, schema: PROMPT.schema } });
     expect(body).toMatchObject({ temperature: 0.2, max_tokens: 512 });
+  });
+
+  it('leaves out temperature for Claude models, which OpenRouter cannot route with it, and gives them thinking room', () => {
+    const body = JSON.parse(buildOpenRouterRequest(KEY, 'anthropic/claude-fable-5.2', PROMPT).init.body);
+    expect(body.model).toBe('anthropic/claude-fable-5.2');
+    expect(body.temperature).toBeUndefined();
+    expect(body.max_tokens).toBe(PROMPT.maxOutputTokens + THINKING_HEADROOM_TOKENS);
+    expect(isAnthropicModel('google/gemini-3.8-flash')).toBe(false);
   });
 
   it('takes an OPENROUTER_MODEL override only when it looks like an OpenRouter id', () => {

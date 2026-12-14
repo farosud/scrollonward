@@ -13,8 +13,9 @@
  * the header only: never in the URL, the body, an error or a log line.
  */
 import { AiError, upstreamError } from './errors.ts';
+import { anthropicSchema, THINKING_HEADROOM_TOKENS } from './anthropic.ts';
 import type { FetchLike } from './gemini.ts';
-import { isRecord, type ModelPrompt } from './schema.ts';
+import { isRecord, type JsonSchema, type ModelPrompt } from './schema.ts';
 
 /**
  * The pinned model: OpenRouter's "google/gemini-3.8-flash" (Google: Gemini 3.8
@@ -34,6 +35,19 @@ export const OPENROUTER_TITLE = 'ScrollOnward';
 
 export const DEFAULT_TIMEOUT_MS = 7000;
 
+/**
+ * Claude models on OpenRouter (for example `anthropic/claude-fable-5.2`) do not
+ * take `temperature`: with `provider.require_parameters` OpenRouter then finds no
+ * endpoint and answers 404, which the function turns into 503 ai_unavailable.
+ * They also think, and thinking tokens count toward max_tokens, so they get the
+ * same headroom and the longer timeout as the direct Anthropic path.
+ */
+export const ANTHROPIC_TIMEOUT_MS = 12000;
+
+export function isAnthropicModel(model: string): boolean {
+  return /^~?anthropic\//.test(model);
+}
+
 /** `provider/model`, with an optional leading `~` or trailing `:variant`. Keeps a typo from being sent as a model. */
 const MODEL_ID = /^~?[a-z0-9][a-z0-9._-]{0,63}\/[a-z0-9][a-z0-9._:-]{0,95}$/;
 
@@ -46,6 +60,8 @@ export function resolveOpenRouterModel(override?: string | null): string {
 export type OpenRouterRequest = { url: string; init: { method: 'POST'; headers: Record<string, string>; body: string } };
 
 export function buildOpenRouterRequest(apiKey: string, model: string, prompt: ModelPrompt): OpenRouterRequest {
+  const resolved = resolveOpenRouterModel(model);
+  const claude = isAnthropicModel(resolved);
   return {
     url: `${OPENROUTER_BASE_URL}/chat/completions`,
     init: {
@@ -57,15 +73,19 @@ export function buildOpenRouterRequest(apiKey: string, model: string, prompt: Mo
         'X-Title': OPENROUTER_TITLE,
       },
       body: JSON.stringify({
-        model: resolveOpenRouterModel(model),
+        model: resolved,
         messages: [
           { role: 'system', content: prompt.system },
           { role: 'user', content: prompt.user },
         ],
-        temperature: prompt.temperature,
-        max_tokens: prompt.maxOutputTokens,
-        // Same schema the Gemini path sends as responseJsonSchema.
-        response_format: { type: 'json_schema', json_schema: { name: 'scrollonward_answer', strict: true, schema: prompt.schema } },
+        // Claude on OpenRouter rejects `temperature` (see isAnthropicModel).
+        ...(claude ? {} : { temperature: prompt.temperature }),
+        max_tokens: claude ? prompt.maxOutputTokens + THINKING_HEADROOM_TOKENS : prompt.maxOutputTokens,
+        // Same schema the Gemini path sends as responseJsonSchema; Claude gets it without the keywords its structured outputs reject.
+        response_format: {
+          type: 'json_schema',
+          json_schema: { name: 'scrollonward_answer', strict: true, schema: claude ? anthropicSchema(prompt.schema as JsonSchema) : prompt.schema },
+        },
         // Only route to providers that honour every parameter above (so the schema is enforced, not ignored).
         provider: { require_parameters: true },
       }),
@@ -131,7 +151,8 @@ export async function callOpenRouter(call: OpenRouterCall): Promise<unknown> {
   const { url, init } = buildOpenRouterRequest(apiKey, resolveOpenRouterModel(call.model), call.prompt);
 
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), call.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const fallbackTimeout = isAnthropicModel(resolveOpenRouterModel(call.model)) ? ANTHROPIC_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+  const timer = setTimeout(() => abort.abort(), call.timeoutMs ?? fallbackTimeout);
   let res: Awaited<ReturnType<FetchLike>>;
   let json: unknown;
   try {
