@@ -5,8 +5,8 @@
  * to it, which jest tests in Node.
  *
  * Secrets (`supabase secrets set`, never in the app, never committed):
- *   IMAGE_PROVIDER   openai | gemini | replicate | fal. Without it every call answers 503 image_unavailable.
- *   IMAGE_API_KEY    the provider's API key. Same.
+ *   IMAGE_PROVIDER   openai | gemini | replicate | fal | openrouter. Without it every call answers 503 image_unavailable.
+ *   IMAGE_API_KEY    the provider's API key. Same. For openrouter, OPENROUTER_API_KEY is used when this is not set.
  *   IMAGE_MODEL      optional. Overrides the adapter's default model (or fal endpoint).
  * Provided by Supabase: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
  */
@@ -29,7 +29,7 @@ const admin = supabaseUrl && serviceRoleKey
 const PROVIDER_TIMEOUT_MS = 100_000;
 
 const handle = createSelfieHandler({
-  env: () => ({ IMAGE_PROVIDER: Deno.env.get('IMAGE_PROVIDER'), IMAGE_API_KEY: Deno.env.get('IMAGE_API_KEY'), IMAGE_MODEL: Deno.env.get('IMAGE_MODEL') }),
+  env: () => ({ IMAGE_PROVIDER: Deno.env.get('IMAGE_PROVIDER'), IMAGE_API_KEY: Deno.env.get('IMAGE_API_KEY'), IMAGE_MODEL: Deno.env.get('IMAGE_MODEL'), OPENROUTER_API_KEY: Deno.env.get('OPENROUTER_API_KEY') }),
   async getUser(token) {
     if (!admin) return null;
     const { data, error } = await admin.auth.getUser(token);

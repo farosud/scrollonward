@@ -22,8 +22,8 @@ async function failureOf(promise: Promise<unknown>): Promise<ProviderError> {
 }
 
 describe('createProvider (IMAGE_PROVIDER selection)', () => {
-  it('has the four providers and picks each by name, in any case', () => {
-    expect([...PROVIDERS]).toEqual(['openai', 'gemini', 'replicate', 'fal']);
+  it('has the five providers and picks each by name, in any case', () => {
+    expect([...PROVIDERS]).toEqual(['openai', 'gemini', 'replicate', 'fal', 'openrouter']);
     for (const id of PROVIDERS) expect(createProvider(id)?.id).toBe(id);
     expect(createProvider(' OpenAI ')?.id).toBe('openai');
     expect(createProvider('FAL')?.id).toBe('fal');
