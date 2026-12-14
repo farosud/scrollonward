@@ -31,7 +31,7 @@ export type LogLine = { status: number; error?: SelfieErrorCode; detail?: string
 
 export type HandlerDeps = {
   /** Read on every request, so a secret set after a cold start is picked up. */
-  env(): { IMAGE_PROVIDER?: string; IMAGE_API_KEY?: string; IMAGE_MODEL?: string };
+  env(): { IMAGE_PROVIDER?: string; IMAGE_API_KEY?: string; IMAGE_MODEL?: string; OPENROUTER_API_KEY?: string };
   getUser(token: string): Promise<string | null>;
   /** Calls `selfie_hit`. Resolves with what it returned; rejects when the call itself fails. */
   hit(userId: string, cost: number, limits: Limits): Promise<unknown>;
@@ -125,7 +125,8 @@ export function createSelfieHandler(deps: HandlerDeps): (req: HttpIn) => Promise
 
     const env = deps.env();
     const provider = createProvider(env.IMAGE_PROVIDER);
-    const apiKey = (env.IMAGE_API_KEY ?? '').trim();
+    // OpenRouter may share the key the `ai` function uses: OPENROUTER_API_KEY stands in when IMAGE_API_KEY is not set.
+    const apiKey = (env.IMAGE_API_KEY ?? '').trim() || (provider?.id === 'openrouter' ? (env.OPENROUTER_API_KEY ?? '').trim() : '');
     if (!provider) throw new SelfieFnError('image_unavailable', { detail: 'IMAGE_PROVIDER is not set to a known provider' });
     if (!apiKey) throw new SelfieFnError('image_unavailable', { detail: 'IMAGE_API_KEY is not set' });
     note({ provider: provider.id });

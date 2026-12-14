@@ -3,6 +3,10 @@
  *
  * `createGooglePlacesAdapter` calls Places API (New) Text Search (only built
  * when a key is set). `createMockPlaces` serves deterministic demo places.
+ *
+ * TODO(location-search): Emi mentioned "Treg" for searching places. Not implemented.
+ * The location search provider is to be confirmed; today it is Google Places
+ * (Places API (New) Text Search). See docs/ai-provider-setup.md.
  */
 import type { Place } from '@/src/domain';
 

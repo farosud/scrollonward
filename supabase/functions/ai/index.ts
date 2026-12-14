@@ -4,8 +4,15 @@
  * runs. All the logic is in the files next to it, which jest tests in Node.
  *
  * Secrets (set with `supabase secrets set`, never in the app):
- *   GEMINI_API_KEY   required. Without it every call answers 503 ai_unavailable.
- *   GEMINI_MODEL     optional. Overrides DEFAULT_MODEL in gemini.ts.
+ *   AI_PROVIDER        optional. "local", "gemini" (the default), "anthropic"
+ *                      (Claude Fable 5.2, direct) or "openrouter". Unset, see provider.ts.
+ *   GEMINI_API_KEY     required for Gemini. Without the chosen provider's key
+ *                      every call answers 503 ai_unavailable.
+ *   GEMINI_MODEL       optional. Overrides DEFAULT_MODEL in gemini.ts.
+ *   ANTHROPIC_API_KEY  required for Anthropic.
+ *   ANTHROPIC_MODEL    optional. Overrides DEFAULT_ANTHROPIC_MODEL in anthropic.ts.
+ *   OPENROUTER_API_KEY required for OpenRouter.
+ *   OPENROUTER_MODEL   optional. Overrides DEFAULT_OPENROUTER_MODEL in openrouter.ts.
  * Provided by Supabase: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
  */
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -23,7 +30,15 @@ const admin = supabaseUrl && serviceRoleKey
   : null;
 
 const handle = createAiHandler({
-  env: () => ({ GEMINI_API_KEY: Deno.env.get('GEMINI_API_KEY'), GEMINI_MODEL: Deno.env.get('GEMINI_MODEL') }),
+  env: () => ({
+    GEMINI_API_KEY: Deno.env.get('GEMINI_API_KEY'),
+    GEMINI_MODEL: Deno.env.get('GEMINI_MODEL'),
+    ANTHROPIC_API_KEY: Deno.env.get('ANTHROPIC_API_KEY'),
+    ANTHROPIC_MODEL: Deno.env.get('ANTHROPIC_MODEL'),
+    OPENROUTER_API_KEY: Deno.env.get('OPENROUTER_API_KEY'),
+    OPENROUTER_MODEL: Deno.env.get('OPENROUTER_MODEL'),
+    AI_PROVIDER: Deno.env.get('AI_PROVIDER'),
+  }),
   // verify_jwt already refused anything unsigned. This also turns away the bare anon key, which has no user.
   async getUser(token) {
     if (!admin) return null;

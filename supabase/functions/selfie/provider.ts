@@ -8,14 +8,15 @@ import type { ImageProvider } from './common.ts';
 import { createFal } from './fal.ts';
 import { createGemini } from './gemini.ts';
 import { createOpenAi } from './openai.ts';
+import { createOpenRouter } from './openrouter.ts';
 import { createReplicate } from './replicate.ts';
 
 export type { ImageProvider } from './common.ts';
 
-export const PROVIDERS = ['openai', 'gemini', 'replicate', 'fal'] as const;
+export const PROVIDERS = ['openai', 'gemini', 'replicate', 'fal', 'openrouter'] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
 
-const FACTORIES: Record<ProviderId, () => ImageProvider> = { openai: createOpenAi, gemini: createGemini, replicate: createReplicate, fal: createFal };
+const FACTORIES: Record<ProviderId, () => ImageProvider> = { openai: createOpenAi, gemini: createGemini, replicate: createReplicate, fal: createFal, openrouter: createOpenRouter };
 
 /** The adapter for an IMAGE_PROVIDER value, or null when it is empty or unknown. */
 export function createProvider(id: string | undefined): ImageProvider | null {
