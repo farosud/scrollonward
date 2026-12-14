@@ -1,6 +1,6 @@
 # ScrollOnward handoff
 
-Last updated: 2026-12-14 13:15 (America/Mendoza). Read this first if you're picking the project up with Claude Code. Also read `AGENTS.md` / `CLAUDE.md`.
+Last updated: 2026-12-14 15:45 (America/Mendoza). Read this first if you're picking the project up with Claude Code. Also read `AGENTS.md` / `CLAUDE.md`.
 
 ## What it is
 AI vision board app for 2027. You build a Pinterest-style board from links, photos, text or voice. AI guesses each goal as a chip (an Instagram tango reel becomes "Dance tango"). Optional future-you selfie. Then an endless positive feed of lessons, tips, nearby schools and events tied to the goals. Plus subscription via RevenueCat.
@@ -11,7 +11,7 @@ Concept spec: `~/Documents/VisionBoardApp/vision-board-app-concept.md`.
 - Expo SDK 58, Expo Router, TypeScript, React Native 0.88. No custom native modules, so it runs in Expo Go and on web.
 - Local-first (AsyncStorage). Services are behind interfaces in a registry, each with a mock, so the app runs fully with no keys.
 - Backend: Supabase project `scrollonward` (ref `ljncdncfdmbsyoemhslp`, org Gaucho, sa-east-1, free plan).
-- Tests: Jest (941). CI: GitHub Actions (typecheck, lint, test, web export).
+- Tests: Jest (942). CI: GitHub Actions (typecheck, lint, test, web export).
 
 ## Run it locally (Mac)
 ```bash
@@ -30,7 +30,7 @@ App env goes in a gitignored `.env.local`: `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUB
 - Keep the mock fallback working for every service.
 - Update this file with every change.
 
-## Done (merged to main, now at 2d3cf39)
+## Done (merged to main, now at 2f7656a)
 | PR | What |
 |---|---|
 | #1-#8 | Foundation: onboarding, board, drops, chips, selfie step, paywall, endless feed, Explore, Plan, Profile; content engine (YouTube, Places, events) with mocks |
@@ -42,15 +42,27 @@ App env goes in a gitignored `.env.local`: `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUB
 | #14 | Paywall fixes: old trials no longer show ENDED; closing win-back goes to the board, not the gated Feed |
 | #15 | `AI_PROVIDER=local\|gemini\|anthropic\|openrouter`: Fable 5.2 direct via Anthropic (`claude-fable-5-2`, needs `ANTHROPIC_API_KEY` from console.anthropic.com; a Claude Max subscription can't power the app), OpenRouter text (default `google/gemini-3.8-flash`), selfie `openrouter` adapter (`openai/gpt-5.4-image-2`). Setup: `docs/ai-provider-setup.md` |
 | #16 | This handoff doc |
+| #17 | Fix: OpenRouter + Claude Fable 5.2. Fable endpoints don't accept temperature, and the request sent it with require_parameters, so OpenRouter answered 404 and the function 503. For anthropic/* models the OpenRouter adapter now leaves out temperature, sends the Claude-safe schema, adds thinking headroom to max_tokens and waits 12 s instead of 7 s |
 
 Product call: Feed and Plan are Plus-only; board, drops and Explore are free.
 
 ## Open
 - **Repo is public** since 2026-12-14 (made public so GitHub Actions is free; the free private-repo minutes had run out). The history was scanned first: no real keys, only placeholders.
-- **Text provider not chosen yet:** OpenRouter with Gemini Flash (cheap), OpenRouter with Fable, or a direct Anthropic key.
-- **Not deployed yet:** `supabase db push` (ai_usage/ai_hit and selfie storage/rate-limit migrations), `supabase functions deploy ai` and `supabase functions deploy selfie`, then set the secrets (`OPENROUTER_API_KEY`, `AI_PROVIDER`, `IMAGE_PROVIDER=openrouter`, or `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`).
+- **Live AI backend is on (2026-12-14, Emi picked "openrouter with fable" and said yes).**
+  - Provider choice: text (goal chips, feed text, tips) = OpenRouter with Claude Fable 5.2. Selfies = OpenRouter with openai/gpt-5.4-image-2.
+  - Secrets set on the project: AI_PROVIDER=openrouter, OPENROUTER_API_KEY, OPENROUTER_MODEL=anthropic/claude-fable-5.2 (note the dot: the slug is claude-fable-5.2, not claude-fable-5-2), IMAGE_PROVIDER=openrouter, IMAGE_MODEL=openai/gpt-5.4-image-2. The selfie function reuses OPENROUTER_API_KEY (no IMAGE_API_KEY needed).
+  - Migrations applied: 20261213160000_ai_rate_limit and 20261213190000_selfie_storage_and_rate_limit (private selfies bucket + policies, selfie_usage, selfie_hit). The CLI couldn't open a Postgres connection from the box, so they went in through the Supabase MCP apply_migration; the history rows were renamed to the file versions so a later supabase db push sees nothing pending.
+  - Deployed: ai (version 2, includes #17) and selfie (version 1), both with verify_jwt = true.
+  - Tests (with a temporary confirmed test user made through the admin API, because anonymous sign-ins are off):
+    - guessGoals "learn tango": 200 in 4.4 s, dance-tango (0.92).
+    - guessGoals "camping in Mendoza": 200 in 4.8 s, go-camping (0.9), spend-time-in-nature (0.5), hike-aconcagua (0.3).
+    - generateTips for Dance tango: 200 in 6.5 s, 3 tips.
+    - selfie (one goal, the bundled illustration as the photos): 503 image_unavailable. OpenRouter answered 402: "This request's maximum cost exceeds your available credits". The OpenRouter account had about $1.40 of credit left ($350 bought, $348.60 used). Selfies stay on the bundled pictures until credits are added (needs Emi's yes to spend).
+  - Cost: OpenRouter key usage went from $0 to about $0.15 across the tests.
+  - Client flags: EXPO_PUBLIC_AI_ENABLED=1 and EXPO_PUBLIC_SELFIE_REMOTE=1 live in the app's gitignored .env.local, not in the repo, so no repo change was needed. Even with them on, the app signs in anonymously to call the functions, and anonymous sign-ins are still off, so real devices fall back to local AI until that setting is turned on (Emi's call).
+  - Note: the app gives up on guessGoals after 6 s and on tips after 8 s (DEFAULT_TIMEOUTS in src/services/ai/gemini.ts). Fable took 4.4 to 6.5 s here, so slow answers may fall back to local.
 - **Supabase dashboard:** turn on Authentication > Sign In / Providers > "Allow anonymous sign-ins" so real users sync.
-- **The OpenRouter key was pasted in chat.** Treat it as exposed and rotate it on openrouter.ai before production.
+- **The OpenRouter key was pasted in chat.** Treat it as exposed and rotate it on openrouter.ai before production (it's a 7-day testing key; OpenRouter reports it expires 2027-01-13). After rotating, set the new key with supabase secrets set --env-file.
 - **Accounts still needed:** RevenueCat (create products `so_plus_annual`, `so_plus_monthly`, `so_plus_annual_winback`, entitlement `pro`), Apple Developer ($99/yr) and an EAS dev build for real purchases and TestFlight, and PostHog (optional).
 
 ## To build next
