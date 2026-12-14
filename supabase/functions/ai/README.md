@@ -143,3 +143,7 @@ curl -sS "https://<project-ref>.supabase.co/functions/v1/ai" \
 ```
 
 Locally: `supabase functions serve ai --env-file <file with GEMINI_API_KEY>` (keep that file out of git).
+
+## Other providers
+
+Besides Gemini, the function can call Anthropic directly (Claude Fable 5.2) or OpenRouter, chosen by the `AI_PROVIDER` secret. Setup steps are in [`docs/ai-provider-setup.md`](../../../docs/ai-provider-setup.md).

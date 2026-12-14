@@ -39,7 +39,7 @@ Errors are always `{ "error": "<code>" }` with no detail:
 
 ## Providers
 
-Chosen by the `IMAGE_PROVIDER` secret. All four start from the user's photo(s), so the picture is of them.
+Chosen by the `IMAGE_PROVIDER` secret. All five start from the user's photo(s), so the picture is of them.
 
 | `IMAGE_PROVIDER` | API | Default model (`IMAGE_MODEL` overrides) | Photos sent |
 |---|---|---|---|
@@ -47,6 +47,7 @@ Chosen by the `IMAGE_PROVIDER` secret. All four start from the user's photo(s), 
 | `gemini` | `generateContent` with image output ("Nano Banana") | `gemini-nano-banana-3` | all |
 | `replicate` | `POST /v1/models/{model}/predictions`, waits then polls | `black-forest-labs/flux-kontext-pro` (`owner/name:version` also works) | first |
 | `fal` | `POST https://fal.run/{endpoint}` | `fal-ai/flux-pro/kontext` (a `/multi` endpoint takes all photos) | first |
+| `openrouter` | `POST https://openrouter.ai/api/v1/chat/completions` with `modalities: ["image", "text"]`; the key is `IMAGE_API_KEY`, or `OPENROUTER_API_KEY` when that is not set | `openai/gpt-5.4-image-2` | all |
 
 Imagen is not offered: it only makes pictures from text, so it cannot make one of a given person.
 
@@ -57,7 +58,7 @@ Imagen is not offered: it only makes pictures from text, so it cannot make one o
 Set on the Supabase project, never in the app's env, never committed:
 
 ```bash
-supabase secrets set IMAGE_PROVIDER=openai          # openai | gemini | replicate | fal
+supabase secrets set IMAGE_PROVIDER=openai          # openai | gemini | replicate | fal | openrouter
 supabase secrets set IMAGE_API_KEY=<the provider's API key>
 supabase secrets set IMAGE_MODEL=<model or endpoint>   # optional
 ```

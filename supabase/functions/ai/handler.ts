@@ -8,7 +8,10 @@
  */
 import { AiError, toHttp, type AiErrorCode } from './errors.ts';
 import { callGemini, resolveModel, type FetchLike } from './gemini.ts';
+import { callAnthropic } from './anthropic.ts';
 import { lookupOf, type TaxonomyLookup } from './mapping.ts';
+import { callOpenRouter } from './openrouter.ts';
+import { selectProvider, type AiEnv } from './provider.ts';
 import { parseModelOutput } from './normalize.ts';
 import { buildPrompt, type PromptGoal } from './prompts.ts';
 import { RATE_LIMITS, readHit, type Decision, type MemoryLimiter, type OpLimits } from './ratelimit.ts';
@@ -24,7 +27,7 @@ export type LogLine = { op?: AiOp; status: number; error?: AiErrorCode; detail?:
 
 export type HandlerDeps = {
   /** Read on every request, so a secret set after a cold start is picked up. */
-  env(): { GEMINI_API_KEY?: string; GEMINI_MODEL?: string };
+  env(): AiEnv;
   /** The signed-in user's id for a bearer token, or null. */
   getUser(token: string): Promise<string | null>;
   /** Calls `ai_hit`. Resolves with what it returned; rejects when the call itself fails. */
@@ -85,9 +88,10 @@ export function createAiHandler(deps: HandlerDeps): (req: HttpIn) => Promise<Htt
     const userId = token ? await deps.getUser(token).catch(() => null) : null;
     if (!userId) throw new AiError('unauthorized');
 
-    const env = deps.env();
-    const apiKey = (env.GEMINI_API_KEY ?? '').trim();
-    if (!apiKey) throw new AiError('ai_unavailable', { detail: 'GEMINI_API_KEY is not set' });
+    const choice = selectProvider(deps.env());
+    if (!choice.provider || choice.provider === 'local') throw new AiError('ai_unavailable', { detail: choice.reason });
+    const apiKey = choice.apiKey;
+    if (!apiKey) throw new AiError('ai_unavailable', { detail: `no key for ${choice.provider}` });
 
     const declared = Number(req.headers.get('content-length') ?? '0');
     if (declared > LIMITS.bodyBytes) throw new AiError('payload_too_large');
@@ -111,7 +115,13 @@ export function createAiHandler(deps: HandlerDeps): (req: HttpIn) => Promise<Htt
 
     let raw: unknown;
     try {
-      raw = await callGemini({ apiKey, model: resolveModel(env.GEMINI_MODEL), prompt: buildPrompt(request, deps.taxonomy), fetch: deps.fetch });
+      const prompt = buildPrompt(request, deps.taxonomy);
+      raw =
+        choice.provider === 'openrouter'
+          ? await callOpenRouter({ apiKey, model: choice.model, prompt, fetch: deps.fetch })
+          : choice.provider === 'anthropic'
+            ? await callAnthropic({ apiKey, model: choice.model, prompt, fetch: deps.fetch })
+            : await callGemini({ apiKey, model: resolveModel(choice.model), prompt, fetch: deps.fetch });
     } catch (error) {
       // Something unsafe in a drop is not an error to the person: there is simply no goal in it.
       if (request.op === 'guessGoals' && error instanceof AiError && error.code === 'blocked') return { op: 'guessGoals', goals: [] };
